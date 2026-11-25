@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 
-import { BRIDGE_CONFIG_KEY, BRIDGE_PORTS, NoProxiesError, generateConfig } from "./generator";
+import { BRIDGE_CONFIG_KEY, BRIDGE_PORTS, NoProxiesError, carriesNoUdp, generateConfig } from "./generator";
 import { stripTunIPv6 } from "./ipv6";
 import { decodeVpn4tvLink, parseSubscription, resetLastDns } from "./parser";
 
@@ -527,4 +527,14 @@ test("xhttp carries the provider's extra settings through to xray", () => {
 test("empty input is rejected", () => {
   assert.throws(() => generateConfig([]), NoProxiesError);
   assert.deepEqual(parseSubscription("   \n # comment\n"), []);
+});
+
+test("a proxy without UDP is one that cannot carry it, not a group (naive: dns-remote over TCP)", () => {
+  const ob = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra });
+  assert.equal(carriesNoUdp(ob("naive")), true);
+  assert.equal(carriesNoUdp(ob("naive", { udp_over_tcp: { enabled: true } })), false);
+  assert.equal(carriesNoUdp(ob("http")), true);
+  assert.equal(carriesNoUdp(ob("socks", { network: "tcp" })), true);
+  for (const type of ["vless", "hysteria2", "trojan", "shadowsocks", "socks"]) assert.equal(carriesNoUdp(ob(type)), false, type);
+  for (const type of ["selector", "urltest", "direct", "block", "dns"]) assert.equal(carriesNoUdp(ob(type)), false, type);
 });

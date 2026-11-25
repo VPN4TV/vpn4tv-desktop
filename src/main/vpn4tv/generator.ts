@@ -297,6 +297,20 @@ export function carriesUdp(outbound: Json): boolean {
   }
 }
 
+const NOT_PROXIES = new Set(["selector", "urltest", "direct", "block", "dns"]);
+
+/**
+ * outbound is a proxy sing-box cannot send UDP through (carriesUdp): naive
+ * without UDP over TCP (our naive servers are Caddy's forwardproxy, which does
+ * not speak it), http, the socks outbounds to olcRTC and TrustTunnel. Chosen by
+ * hand, it leaves UDP nowhere to go: the core refuses it at once (2026-11-25),
+ * and a remote DNS server asked over UDP answers nothing, so where such a proxy
+ * can be picked dns-remote goes over TCP, as through a bridge.
+ */
+export function carriesNoUdp(outbound: Json): boolean {
+  return !NOT_PROXIES.has(str(outbound, "type")) && !carriesUdp(outbound);
+}
+
 /** sing-box requires unique outbound tags. */
 function dedupeTags(proxies: ProxyConfig[]): void {
   const seen = new Set<string>();
@@ -349,14 +363,14 @@ function parseDnsUrl(url: string): { type: string; server: string } {
 function buildDns(proxies: ProxyConfig[], fakeDns: boolean): Json {
   // DNS goes through the tunnel ("select") for every profile. Profiles made only
   // of bridges used to resolve without a detour, i.e. around the tunnel with the
-  // real address, because no bridge carried UDP. Where a bridge can be picked,
-  // the remote server is asked over TCP.
+  // real address, because no bridge carried UDP. Where a bridge or a proxy that
+  // carries no UDP (naive) can be picked, the remote server is asked over TCP.
   const tcpOnly = allTcpBridged(proxies);
   const remote = parseDnsUrl(lastDns.remoteDns);
   const direct = parseDnsUrl(lastDns.directDns);
 
   const remoteServer: Json = {
-    type: proxies.some(reachesBridge) ? tcpDnsType(remote.type) : remote.type,
+    type: proxies.some((proxy) => reachesBridge(proxy) || carriesNoUdp(proxy.outbound)) ? tcpDnsType(remote.type) : remote.type,
     tag: "dns-remote",
     server: remote.server,
     domain_resolver: "dns-direct",
