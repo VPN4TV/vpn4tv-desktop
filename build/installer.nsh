@@ -618,6 +618,18 @@ FunctionEnd
   LangString preflightFailed ${LANG_TRADCHINESE} "無法驗證安裝目錄（代碼 $1）。"
   LangString preflightFailed ${LANG_FARSI} "اعتبارسنجی پوشه‌های نصب ممکن نشد (کد $1)."
   LangString preflightFailed ${LANG_RUSSIAN} "Не удалось проверить каталоги установки (код $1)."
+  ; VPN4TV: the details under code 30. Before, it said nothing more, and a
+  ; customer's screenshot could not tell a stopped PowerShell from a failed check.
+  LangString preflightNotStarted ${LANG_ENGLISH} "PowerShell could not be started."
+  LangString preflightNotStarted ${LANG_SIMPCHINESE} "无法启动 PowerShell。"
+  LangString preflightNotStarted ${LANG_TRADCHINESE} "無法啟動 PowerShell。"
+  LangString preflightNotStarted ${LANG_FARSI} "PowerShell اجرا نشد."
+  LangString preflightNotStarted ${LANG_RUSSIAN} "Не удалось запустить PowerShell."
+  LangString preflightNoResult ${LANG_ENGLISH} "PowerShell ended with exit code $3 without reporting a result."
+  LangString preflightNoResult ${LANG_SIMPCHINESE} "PowerShell 已退出（退出代码 $3），未报告结果。"
+  LangString preflightNoResult ${LANG_TRADCHINESE} "PowerShell 已結束（結束代碼 $3），未回報結果。"
+  LangString preflightNoResult ${LANG_FARSI} "PowerShell با کد خروج $3 بسته شد و نتیجه‌ای گزارش نکرد."
+  LangString preflightNoResult ${LANG_RUSSIAN} "PowerShell завершился с кодом $3, не сообщив результата."
 
   LangString removingService ${LANG_ENGLISH} "Removing the VPN4TV service..."
   LangString removingService ${LANG_SIMPCHINESE} "正在移除 VPN4TV 守护进程..."
@@ -948,6 +960,9 @@ FunctionEnd
     FileClose $4
   ${endif}
   Delete "$PLUGINSDIR\installation-preflight-output.txt"
+  ${if} $1 == "error"
+    StrCpy $0 "$(preflightNotStarted)"
+  ${endif}
 !macroend
 
 !macro executeInstallationPreflightAsync OPTIONS
@@ -1208,6 +1223,7 @@ FunctionEnd
       ${NSD_CreateTimer} pollInstallationDirectoryValidation 100
     ${else}
       StrCpy $installationValidationResult 30
+      StrCpy $installationValidationOutput "$(preflightNotStarted)"
       Call showInstallationDirectoryValidationResult
     ${endif}
     nsDialogs::Show
@@ -1221,34 +1237,50 @@ FunctionEnd
       ${ifNot} ${Errors}
         FileRead $0 $1
         FileClose $0
-        System::Call 'kernel32::OpenProcess(i 0x00100001, i 0, i r1) p.r0'
+        ; VPN4TV: PROCESS_QUERY_LIMITED_INFORMATION added for GetExitCodeProcess.
+        System::Call 'kernel32::OpenProcess(i 0x00101001, i 0, i r1) p.r0'
         ${if} $0 != 0
           StrCpy $installationValidationProcessHandle $0
         ${endif}
       ${endif}
     ${endif}
+    ; VPN4TV: the process is looked at BEFORE its result file. Looked at after,
+    ; a script that wrote its code and exited between the two looks was taken
+    ; for one that ended without a code (30); a file still being written read
+    ; as an empty code.
+    StrCpy $2 ""
+    ${if} $installationValidationProcessHandle != ""
+      StrCpy $0 $installationValidationProcessHandle
+      System::Call 'kernel32::WaitForSingleObject(p r0, i 0) i.r2'
+    ${endif}
     ${if} ${FileExists} "$installationValidationResultPath"
-      ${NSD_KillTimer} pollInstallationDirectoryValidation
+      StrCpy $installationValidationResult ""
       ClearErrors
       FileOpen $0 "$installationValidationResultPath" r
       ${ifNot} ${Errors}
         FileRead $0 $installationValidationResult
         FileClose $0
-      ${else}
-        StrCpy $installationValidationResult 30
       ${endif}
-      Goto installationDirectoryValidationFinished
+      ${if} $installationValidationResult != ""
+        ${NSD_KillTimer} pollInstallationDirectoryValidation
+        Goto installationDirectoryValidationFinished
+      ${endif}
     ${endif}
-    ${if} $installationValidationProcessHandle == ""
-      Return
-    ${endif}
-    StrCpy $0 $installationValidationProcessHandle
-    System::Call 'kernel32::WaitForSingleObject(p r0, i 0) i.r1'
-    ${if} $1 == 258
+    ${if} $2 == ""
+    ${orif} $2 == 258
       Return
     ${endif}
     ${NSD_KillTimer} pollInstallationDirectoryValidation
     StrCpy $installationValidationResult 30
+    StrCpy $0 $installationValidationProcessHandle
+    StrCpy $3 ""
+    System::Call 'kernel32::GetExitCodeProcess(p r0, *i .r3) i.r4'
+    ${if} $4 != 0
+      IntFmt $3 "0x%X" $3
+    ${else}
+      StrCpy $3 "?"
+    ${endif}
+    StrCpy $installationValidationOutput "$(preflightNoResult)"
 
     installationDirectoryValidationFinished:
     ${if} $installationValidationProcessHandle != ""
@@ -1418,6 +1450,11 @@ FunctionEnd
       StrCpy $installationValidationMessage "$(invalidDaemonDataDirectory)"
     ${else}
       StrCpy $installationValidationMessage "$(preflightFailed)"
+      ; VPN4TV: what the check said (the first line of its error), or why it
+      ; said nothing.
+      ${if} $0 != ""
+        StrCpy $installationValidationMessage "$installationValidationMessage$\r$\n$\r$\n$0"
+      ${endif}
     ${endif}
   FunctionEnd
 
