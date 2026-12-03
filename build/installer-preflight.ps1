@@ -45,11 +45,57 @@ function Exit-Installer([int]$Code) {
     exit $Code
 }
 
+# VPN4TV: an error before the checks below (the compile of the type below, the
+# process id file) ended the script with no result and no text, and the
+# installer could only say "code 30". Its text now goes where the checks'
+# own errors go.
+trap {
+    Write-InstallerOutput "$($_.Exception.Message)"
+    Exit-Installer 30
+}
+
 if (-not [string]::IsNullOrWhiteSpace($ProcessIDPath)) {
     [System.IO.File]::WriteAllText(
         $ProcessIDPath,
         [string]$PID,
         [System.Text.Encoding]::ASCII
+    )
+}
+
+# VPN4TV: Add-Type compiles the type below with csc.exe, and .NET Framework
+# will not start a process whose environment block is over 65535 bytes ("The
+# environment block used to start a process cannot be longer than 65535
+# bytes"). Some machines carry far more (support case 2026-12-03: 239557
+# bytes, Windows 11), and every check then failed with code 30. When the block
+# is near that size, this process (and so csc.exe) keeps only what Windows
+# itself sets; nothing outside this process changes.
+function Get-EnvironmentBlockLength {
+    $length = 0
+    foreach ($variable in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
+        $length += ([string]$variable.Key).Length + ([string]$variable.Value).Length + 2
+    }
+    return $length * 2
+}
+
+if ((Get-EnvironmentBlockLength) -gt 60000) {
+    $keptEnvironmentVariables = @(
+        "SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP",
+        "USERPROFILE", "USERNAME", "USERDOMAIN", "APPDATA", "LOCALAPPDATA",
+        "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "ProgramFiles", "ProgramFiles(x86)",
+        "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
+        "CommonProgramW6432", "COMPUTERNAME", "OS", "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS", "PSModulePath"
+    )
+    foreach ($variable in @([Environment]::GetEnvironmentVariables().GetEnumerator())) {
+        $name = [string]$variable.Key
+        if ($keptEnvironmentVariables -notcontains $name -or ([string]$variable.Value).Length -gt 4096) {
+            [Environment]::SetEnvironmentVariable($name, $null, [EnvironmentVariableTarget]::Process)
+        }
+    }
+    [Environment]::SetEnvironmentVariable(
+        "Path",
+        "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0",
+        [EnvironmentVariableTarget]::Process
     )
 }
 

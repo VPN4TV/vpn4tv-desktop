@@ -25,6 +25,7 @@ SetFont "Segoe UI" 9
   Var installationValidationResultPath
   Var installationValidationResult
   Var installationValidationOutput
+  Var installationValidationWaitTicks
   Var unsafeInstallationAcknowledgementCheckbox
   Var unsafeInstallationConfirmationRequested
   Var unsafeInstallationReturnButton
@@ -630,6 +631,11 @@ FunctionEnd
   LangString preflightNoResult ${LANG_TRADCHINESE} "PowerShell 已結束（結束代碼 $3），未回報結果。"
   LangString preflightNoResult ${LANG_FARSI} "PowerShell با کد خروج $3 بسته شد و نتیجه‌ای گزارش نکرد."
   LangString preflightNoResult ${LANG_RUSSIAN} "PowerShell завершился с кодом $3, не сообщив результата."
+  LangString preflightNotStartedInTime ${LANG_ENGLISH} "PowerShell did not start the check within 60 seconds."
+  LangString preflightNotStartedInTime ${LANG_SIMPCHINESE} "PowerShell 在 60 秒内未开始检查。"
+  LangString preflightNotStartedInTime ${LANG_TRADCHINESE} "PowerShell 在 60 秒內未開始檢查。"
+  LangString preflightNotStartedInTime ${LANG_FARSI} "PowerShell در ۶۰ ثانیه بررسی را آغاز نکرد."
+  LangString preflightNotStartedInTime ${LANG_RUSSIAN} "PowerShell не начал проверку за 60 секунд."
 
   LangString removingService ${LANG_ENGLISH} "Removing the VPN4TV service..."
   LangString removingService ${LANG_SIMPCHINESE} "正在移除 VPN4TV 守护进程..."
@@ -1194,6 +1200,7 @@ FunctionEnd
     StrCpy $installationValidationOutputPath "$PLUGINSDIR\installation-validation-output.txt"
     StrCpy $installationValidationResultPath "$PLUGINSDIR\installation-validation-result.txt"
     StrCpy $installationValidationOutput ""
+    StrCpy $installationValidationWaitTicks 0
     Delete "$installationValidationProcessIDPath"
     Delete "$installationValidationOutputPath"
     Delete "$installationValidationResultPath"
@@ -1263,6 +1270,20 @@ FunctionEnd
       ${endif}
       ${if} $installationValidationResult != ""
         ${NSD_KillTimer} pollInstallationDirectoryValidation
+        Goto installationDirectoryValidationFinished
+      ${endif}
+    ${endif}
+    ; VPN4TV: a PowerShell that ended (or hung) before it wrote its process id
+    ; left this page waiting forever: there was no process to look at. After
+    ; 60 seconds (600 ticks of 100 ms) without that file the page now says so.
+    ; A check that has written it may take as long as it needs.
+    ${if} $installationValidationProcessHandle == ""
+    ${andifnot} ${FileExists} "$installationValidationProcessIDPath"
+      IntOp $installationValidationWaitTicks $installationValidationWaitTicks + 1
+      ${if} $installationValidationWaitTicks >= 600
+        ${NSD_KillTimer} pollInstallationDirectoryValidation
+        StrCpy $installationValidationResult 30
+        StrCpy $installationValidationOutput "$(preflightNotStartedInTime)"
         Goto installationDirectoryValidationFinished
       ${endif}
     ${endif}
