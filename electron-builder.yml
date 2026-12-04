@@ -177,7 +177,9 @@ deb:
   fpm:
     - --depends=pkexec
     # Chromium inside Electron links ALSA at load time; minimal systems lack it (Ubuntu 24.04 cloud image, 2026-12-04).
-    - --depends=libasound2 | libasound2t64
+    # The real library first: on Ubuntu 24.04 a bare «libasound2» is also provided by the OSS shim liboss4-salsa-asound2,
+    # which apt picked and Chromium cannot run on; the version excludes it (it provides no version), as in Chrome's deb.
+    - --depends=libasound2t64 | libasound2 (>= 1.0.16)
     - --deb-compression-level=9
     - --before-remove=build/linux-before-remove.sh
     - build/sing-box-daemon.service=/usr/lib/systemd/system/sing-box-daemon.service
