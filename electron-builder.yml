@@ -176,6 +176,8 @@ deb:
   compression: xz
   fpm:
     - --depends=pkexec
+    # Chromium inside Electron links ALSA at load time; minimal systems lack it (Ubuntu 24.04 cloud image, 2026-12-04).
+    - --depends=libasound2 | libasound2t64
     - --deb-compression-level=9
     - --before-remove=build/linux-before-remove.sh
     - build/sing-box-daemon.service=/usr/lib/systemd/system/sing-box-daemon.service
@@ -188,6 +190,8 @@ rpm:
   compression: xzmt
   fpm:
     - --depends=polkit
+    # ALSA by its library, whatever the distribution names the package (alsa-lib, libasound2).
+    - --depends=libasound.so.2()(64bit)
     - --rpm-compression-level=9
     - --rpm-rpmbuild-define=_buildhost reproducible
     - --rpm-rpmbuild-define=use_source_date_epoch_as_buildtime 1
