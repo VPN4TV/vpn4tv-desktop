@@ -156,6 +156,12 @@ export interface ProfileMetadataPatch {
   autoUpdateIntervalMinutes?: number;
 }
 
+/** VPN4TV: «Send to support»: sent now, kept to go by itself, or neither; the code is shown either way. */
+export interface VPN4TVSupportReportResult {
+  code: string;
+  outcome: "sent" | "saved" | "failed";
+}
+
 export interface ProfilesBridge {
   list(): Promise<ProfilesState>;
   /** VPN4TV: expiry / traffic captured from the subscription headers. */
@@ -168,6 +174,8 @@ export interface ProfilesBridge {
   vpn4tvRunningApplications(): Promise<string[]>;
   /** Pick an application on disk; returns the name sing-box matches on. */
   vpn4tvPickApplication(): Promise<string | null>;
+  /** «Send to support»: the Logs screen's lines and this computer's state under a short code. */
+  vpn4tvSendSupportReport(logLines: string[]): Promise<VPN4TVSupportReportResult>;
   create(init: ProfileCreate): Promise<ProfileMetadata>;
   updateMetadata(id: string, patch: ProfileMetadataPatch): Promise<void>;
   remove(id: string): Promise<void>;

@@ -185,6 +185,7 @@ const bridge: DesktopBridge = {
     vpn4tvImportManual: (name, content) => callProfiles("vpn4tvImportManual", name, content),
     vpn4tvRunningApplications: () => callProfiles("vpn4tvRunningApplications"),
     vpn4tvPickApplication: () => callProfiles("vpn4tvPickApplication"),
+    vpn4tvSendSupportReport: (logLines) => callProfiles("vpn4tvSendSupportReport", logLines),
     create: (init) => callProfiles("create", init),
     updateMetadata: (id, patch) => callProfiles("updateMetadata", id, patch),
     remove: (id) => callProfiles("remove", id),

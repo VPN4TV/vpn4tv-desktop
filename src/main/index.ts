@@ -26,6 +26,7 @@ import { registerPreferences } from "./preferences";
 import { registerOpenConnectBrowser } from "./openConnectBrowser";
 import { registerProfileEditorWindows } from "./profileEditorWindows";
 import { scheduleCrashReportUpload, uploadPendingCrashReports } from "./crashUpload";
+import { registerSupportReportRetries } from "./vpn4tv/supportReport";
 import { recordProcessGone, watchProcessGone } from "./processGone";
 import { importPastedContent, registerProfiles, startSelectedProfile } from "./profiles";
 import { registerOnboarding } from "./vpn4tv/onboardingService";
@@ -463,6 +464,7 @@ if (!singleInstanceLock) {
     registerPreferences();
     registerOnboarding(__APP_VERSION__);
     registerProfiles();
+    registerSupportReportRetries();
     registerServers();
     registerSettings(updateTrayVisibility);
     registerUpdates();

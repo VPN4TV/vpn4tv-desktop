@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/pr
 import { basename, join } from "node:path";
 
 import { pickApplication, runningApplications } from "./vpn4tv/applications";
+import { sendSupportReport, type SupportReportResult } from "./vpn4tv/supportReport";
 import { decodeVpn4tvLink } from "./vpn4tv/parser";
 import { applyBridgeAuth } from "./vpn4tv/bridgeAuth";
 import {
@@ -1214,6 +1215,11 @@ const handlers: Record<
   // VPN4TV: pick an application that is not running at the moment.
   async vpn4tvPickApplication(): Promise<string | null> {
     return pickApplication();
+  },
+
+  // VPN4TV: «Send to support» on the Logs screen (as on Android and the Apple apps).
+  async vpn4tvSendSupportReport(logLines: unknown): Promise<SupportReportResult> {
+    return sendSupportReport(logLines);
   },
 
   // VPN4TV: the manual paste box the mobile clients have. A bare link becomes a
