@@ -3,6 +3,7 @@ SetDateSave off
 SetFont "Segoe UI" 9
 
 !include WinMessages.nsh
+!include WinVer.nsh
 
 !define INSTALLATION_LAYOUT_REGISTRY_KEY "Software\SagerNet\sing-box"
 
@@ -396,6 +397,12 @@ FunctionEnd
   LangString architectureMismatchPrompt ${LANG_FARSI} "این نصب‌کننده شامل نسخهٔ $0 است، اما معماری بومی ویندوز $1 است.$\r$\n$\r$\nبرای بهترین سازگاری و کارایی، از نصب‌کنندهٔ بومی استفاده کنید. با این حال ادامه می‌دهید؟"
   LangString architectureMismatchPrompt ${LANG_RUSSIAN} "Этот установщик содержит сборку $0, но собственная архитектура Windows — $1.$\r$\n$\r$\nДля лучшей совместимости и производительности используйте нативный установщик. Всё равно продолжить?"
 
+  LangString windowsTooOld ${LANG_ENGLISH} "VPN4TV for computers works on Windows 10 and later. It cannot be installed on this version of Windows."
+  LangString windowsTooOld ${LANG_SIMPCHINESE} "VPN4TV 电脑版需要 Windows 10 或更高版本，无法在此版本的 Windows 上安装。"
+  LangString windowsTooOld ${LANG_TRADCHINESE} "VPN4TV 電腦版需要 Windows 10 或更新版本，無法在此版本的 Windows 上安裝。"
+  LangString windowsTooOld ${LANG_FARSI} "VPN4TV برای رایانه به ویندوز ۱۰ یا جدیدتر نیاز دارد و روی این نسخهٔ ویندوز نصب نمی‌شود."
+  LangString windowsTooOld ${LANG_RUSSIAN} "VPN4TV для компьютера работает на Windows 10 и новее. На эту версию Windows его установить нельзя."
+
   LangString unknownNativeArchitecture ${LANG_ENGLISH} "unknown"
   LangString unknownNativeArchitecture ${LANG_SIMPCHINESE} "未知"
   LangString unknownNativeArchitecture ${LANG_TRADCHINESE} "未知"
@@ -763,7 +770,20 @@ FunctionEnd
   ${endif}
 !macroend
 
+; VPN4TV: neither the app (Electron 43; Electron 23 dropped Windows 7, 8 and 8.1) nor the service (Go 1.26; Go
+; 1.21 requires Windows 10 or Server 2016) runs on an older Windows. There the directory check failed after 60
+; seconds with «code 30, PowerShell did not start the check» (Windows 7's PowerShell 2.0 cannot parse
+; installer-preflight.ps1: -in/-notin, ::new()), and a customer could not tell why (2026-12-07). Now it is said
+; at once.
+!macro requireWindows10
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP "$(windowsTooOld)" /SD IDOK
+    Abort
+  ${EndIf}
+!macroend
+
 !macro customInit
+  !insertmacro requireWindows10
   !insertmacro confirmNativeArchitecture
   !insertmacro setInstallationLayoutRegistryView
   StrCpy $allowUnsafeInstallation 0
