@@ -7,7 +7,7 @@
 // Android.
 
 import { Preference } from "../database";
-import { generateConfig, type PerAppProxy } from "./generator";
+import { generateConfig, type GenerateOptions, type PerAppProxy } from "./generator";
 import {
   deviceHeaders,
   newHwid,
@@ -17,6 +17,7 @@ import {
 } from "./onboarding";
 import { parseSubscription } from "./parser";
 import { parseNameList } from "./russiaDirect";
+import { serversMark, xrayIdOf } from "./serversOrder";
 
 const hwidPreference = new Preference<string>("vpn4tv_hwid", "", (value) =>
   typeof value === "string" ? value : "",
@@ -57,16 +58,27 @@ export class EmptySubscriptionError extends Error {
  * regenerated — including the bridge configs, which travel inside the profile
  * under the private "vpn4tv" key for the core to start.
  */
-export function convertSubscription(content: string): string {
+export function convertSubscription(content: string, stored?: string): string {
   const proxies = parseSubscription(content);
   if (proxies.length === 0) {
     throw new EmptySubscriptionError();
   }
+  // A refresh keeps the xray bridge's client id of the stored profile: with a
+  // new one each time, a subscription with an xhttp key never gave the same
+  // profile twice, and every refresh restarted the service.
   return generateConfig(proxies, {
-    fakeDns: fakeDnsEnabled(),
-    lanBypass: lanBypassEnabled(),
-    perApp: perAppProxy(),
+    ...generateOptions(),
+    xrayId: stored === undefined ? undefined : xrayIdOf(stored),
   });
+}
+
+function generateOptions(): GenerateOptions {
+  return { fakeDns: fakeDnsEnabled(), lanBypass: lanBypassEnabled(), perApp: perAppProxy() };
+}
+
+/** [serversMark] of a subscription under the settings its profile is generated with. */
+export function subscriptionServersMark(content: string): string {
+  return serversMark(content, generateOptions());
 }
 
 const fakeDnsPreference = new Preference<boolean>(

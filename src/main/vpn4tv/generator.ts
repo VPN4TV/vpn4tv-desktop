@@ -52,6 +52,10 @@ export interface GenerateOptions {
    *  core matches executable names (process_name), which works the same way on
    *  Windows, macOS and Linux. */
   perApp?: PerAppProxy;
+  /** The client id of the xray bridge; a random one when not given. A refresh
+   *  passes the stored profile's (serversOrder.ts), so that a subscription
+   *  that brought nothing new gives the same profile. */
+  xrayId?: string;
 }
 
 export type PerAppMode = "off" | "exclude" | "include";
@@ -77,7 +81,7 @@ export function generateConfig(input: ProxyConfig[], options: GenerateOptions = 
   // connection to the bridge as XUDP (see xrayBridgeOutbound). One client id
   // per profile, in sing-box's outbound and in the bridge's inbound.
   const xrayOutbounds: Json[] = [];
-  const xrayUuid = randomUUID();
+  const xrayUuid = options.xrayId ?? randomUUID();
   for (const proxy of proxies) {
     if (!proxy.xrayOutbound) {
       continue;

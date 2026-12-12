@@ -37,6 +37,7 @@ import {
   russiaDirectLabel,
   russiaDirectLine,
 } from "./vpn4tv/russiaDirectRuntime";
+import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
   autoConnectEnabled,
@@ -48,6 +49,7 @@ import {
   ruDirectOff,
   ruVpnExtra,
   subscriptionHeaders,
+  subscriptionServersMark,
   subscriptionInfo,
 } from "./vpn4tv";
 import { ServiceStatus_Type } from "../shared/gen/daemon/started_service_pb";
@@ -271,7 +273,8 @@ async function fetchRemoteContent(remoteUrl: string, profileId?: string): Promis
 async function fetchRemoteProfile(
   remoteUrl: string,
   profileId?: string,
-): Promise<{ content: string; routingChanged: boolean }> {
+  stored?: string,
+): Promise<{ content: string; routingChanged: boolean; servers: string }> {
   const requestUrl = new URL(remoteUrl);
   // VPN4TV: identify the install and the platform — the backend tailors the
   // returned subscription on x-device-os.
@@ -310,13 +313,15 @@ async function fetchRemoteProfile(
   if (profileId !== undefined) {
     rememberSubscriptionInfo(profileId, response.headers);
   }
-  const content = convertSubscription(
-    await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES),
-  );
+  const subscription = await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES);
+  const content = convertSubscription(subscription, stored);
+  // Which servers these are whatever their order: a refresh that only reorders
+  // them does not restart a running service (vpn4tv/serversOrder.ts).
+  const servers = subscriptionServersMark(subscription);
   // VPN4TV: what our server says about "Russia direct" for this subscription
   // (x-vpn4tv-ru-direct, x-vpn4tv-ru-vpn), from a successful response only.
   const routingChanged = profileId !== undefined && rememberRuDirect(profileId, response.headers);
-  return { content, routingChanged };
+  return { content, routingChanged, servers };
 }
 
 async function insertProfile(
@@ -1040,6 +1045,34 @@ function watchServiceForRussiaDirect(): void {
   daemonState.on("stop-requested", () => russiaDirect.onStopped());
 }
 
+/** Next to a stored profile: which profile the last refresh stored and which servers those were. */
+function serversRecordPath(id: string): string {
+  return `${contentPath(id)}.servers`;
+}
+
+async function readIfExists(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+    return null;
+  }
+}
+
+/** The profile's service is up or on its way up: it runs, or is about to be given, the stored profile. */
+function runsOrStarts(id: string): boolean {
+  if (selectedProfileId() !== id) {
+    return false;
+  }
+  return (
+    serviceStartRunning ||
+    daemonState.status === ServiceStatus_Type.STARTING ||
+    daemonState.status === ServiceStatus_Type.STARTED
+  );
+}
+
 async function reloadIfSelectedAndRunning(id: string): Promise<void> {
   if (selectedProfileId() !== id) {
     return;
@@ -1071,26 +1104,37 @@ function updateRemoteProfile(id: string): Promise<void> {
     if (profile.type !== "remote" || !profile.remoteUrl) {
       throw new Error("not a remote profile");
     }
-    const { content: remoteContent, routingChanged } = await fetchRemoteProfile(
+    const stored = await readIfExists(contentPath(profile.id));
+    const { content: remoteContent, routingChanged, servers } = await fetchRemoteProfile(
       profile.remoteUrl,
       profile.id,
+      stored ?? undefined,
     );
     await checkConfig(remoteContent);
-    try {
-      const oldContent = await readFile(contentPath(profile.id), "utf-8");
-      if (oldContent !== remoteContent) {
-        await atomicWriteFile(contentPath(profile.id), remoteContent);
-        await reloadIfSelectedAndRunning(profile.id);
-      } else if (routingChanged) {
+    const record = await readIfExists(serversRecordPath(profile.id));
+    const step = refreshStep({
+      stored,
+      generated: remoteContent,
+      record,
+      servers,
+      running: runsOrStarts(profile.id),
+    });
+    if (step === "write") {
+      await atomicWriteFile(contentPath(profile.id), remoteContent);
+      await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
+      await reloadIfSelectedAndRunning(profile.id);
+    } else {
+      if (step === "keep-order") {
+        console.info("vpn4tv: key refresh: the same servers in another order, the running service keeps its own");
+      } else if (record !== serversRecord(remoteContent, servers)) {
+        // A profile from before this record existed, or stored by something
+        // else: the next refresh knows it.
+        await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
+      }
+      if (routingChanged) {
         // VPN4TV: only what our server says about "Russia direct" changed.
         await reloadIfSelectedAndRunning(profile.id);
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-      await atomicWriteFile(contentPath(profile.id), remoteContent);
-      await reloadIfSelectedAndRunning(profile.id);
     }
     settingsDatabase()
       .prepare("UPDATE profiles SET last_updated = ? WHERE id = ?")
@@ -1337,6 +1381,7 @@ const handlers: Record<
           throw error;
         }
       }
+      await unlink(serversRecordPath(id)).catch(() => {});
       notifyChanged();
       reconfigureAutoUpdate();
     });
