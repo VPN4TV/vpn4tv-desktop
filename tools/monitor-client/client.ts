@@ -16,7 +16,9 @@
 //   - the bridges listen on free ports instead of the fixed ones, so several
 //     instances run side by side;
 //   - the core is `sing-box run`, not the daemon: the same start of the
-//     instance and of the bridges (cmd/sing-box/cmd_run.go in our core).
+//     instance and of the bridges (cmd/sing-box/cmd_run.go in our core);
+//   - the core carries the tag vpn4tv_probe: a gRPC stream the server never
+//     answers says so in the log (a log line, the connection is untouched).
 //
 // Build: tools/monitor-client/build.sh. Usage: see USAGE below.
 

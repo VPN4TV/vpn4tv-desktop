@@ -45,8 +45,9 @@ if [ -n "${CORE_BINARY:-}" ]; then
 else
   echo "==> building the core $CORE_COMMIT for linux/amd64 with $GO_VERSION"
   CORE_VERSION=$(cd "$CORE" && GOTOOLCHAIN=$GO_VERSION go run ./cmd/internal/read_tag | tail -1)
-  # The tags of the Linux daemon (cmd/internal/build_boxdd, cross-built without cgo).
-  TAGS="$(tr -d '\n' < "$CORE/release/DEFAULT_BUILD_TAGS_OTHERS"),with_naive_outbound,with_purego"
+  # The tags of the Linux daemon (cmd/internal/build_boxdd, cross-built without cgo), and one of the probes' own:
+  # vpn4tv_probe makes a gRPC stream the server never answers say so in the log (a log line, nothing else).
+  TAGS="$(tr -d '\n' < "$CORE/release/DEFAULT_BUILD_TAGS_OTHERS"),with_naive_outbound,with_purego,vpn4tv_probe"
   (cd "$CORE" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=$GO_VERSION go build -trimpath -buildvcs=false \
     -tags "$TAGS" \
     -ldflags "-X github.com/sagernet/sing-box/constant.Version=$CORE_VERSION -X runtime.godebugDefault=multipathtcp=0,tlssha1=1,tlsunsafeekm=1 -checklinkname=0 -s -w -buildid=" \
