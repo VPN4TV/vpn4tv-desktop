@@ -266,7 +266,9 @@ function stageWindowsCronetLibrary(
  * Our build (v1.1.5 of VPN4TV/trusttunnel-client, branch vpn4tv-desktop; vpn4tv.2 carries
  * upstream's fix of a crash in the QUIC ping, TRUST-710; vpn4tv.3 keeps an idle connection
  * to the server in use, with TCP keepalive on HTTP/2 and a health check on HTTP/3, where a
- * session silent for 74 s was dropped by both ends without the client noticing) reads
+ * session silent for 74 s was dropped by both ends without the client noticing; vpn4tv.4
+ * also checks an idle HTTP/2 session every 4 minutes, so the server does not close it after
+ * its 10 idle minutes) reads
  * system_dns_servers, which the core sets to a dead end: the client's own
  * system DNS proxy listens on loopback with no credentials. The official
  * binary skips that key; to go back to it, point an entry at
@@ -278,20 +280,20 @@ const OUR_TRUSTTUNNEL = "https://bell.a4e.ar";
 const TRUSTTUNNEL_ARCHIVES: Record<string, { base: string; file: string; sha256: string; member: string }> = {
   "darwin/universal": {
     base: OUR_TRUSTTUNNEL,
-    file: "trusttunnel_client-v1.1.5-vpn4tv.3-macos-universal.tar.gz",
-    sha256: "bf96f6b2b127002889a2cca18145979eb4524989f5d4164690d4cf479be11cf2",
-    member: "trusttunnel_client-v1.1.5-vpn4tv.3-macos-universal/trusttunnel_client",
+    file: "trusttunnel_client-v1.1.5-vpn4tv.4-macos-universal.tar.gz",
+    sha256: "f8ce3d24d726dfeae6b1b8876e74d6733c6cdfe19362b1ec569c61ca3ec7d422",
+    member: "trusttunnel_client-v1.1.5-vpn4tv.4-macos-universal/trusttunnel_client",
   },
   "linux/amd64": {
     base: OUR_TRUSTTUNNEL,
-    file: "trusttunnel_client-v1.1.5-vpn4tv.3-linux-x86_64.tar.gz",
-    sha256: "eb8c5a9b6c8743681b023ace88ec69a47bd0b702e63d8ff835c4c5f9762dec7f",
-    member: "trusttunnel_client-v1.1.5-vpn4tv.3-linux-x86_64/trusttunnel_client",
+    file: "trusttunnel_client-v1.1.5-vpn4tv.4-linux-x86_64.tar.gz",
+    sha256: "92144792ca561918d33e557c046a3c4bdb1e3e4b18b7a9aa37473b40400a74a1",
+    member: "trusttunnel_client-v1.1.5-vpn4tv.4-linux-x86_64/trusttunnel_client",
   },
   "windows/amd64": {
     base: OUR_TRUSTTUNNEL,
-    file: "trusttunnel_client-v1.1.5-vpn4tv.3-windows-x86_64.zip",
-    sha256: "05af67650f805f0d36b897a093f19798361dec109fd44d895d1c20f37da66169",
+    file: "trusttunnel_client-v1.1.5-vpn4tv.4-windows-x86_64.zip",
+    sha256: "77448efa3cf99c37efcecd3f4bd0d82ad4d2b97692ebd860dfd08d23d28561af",
     member: "trusttunnel_client.exe",
   },
 };
