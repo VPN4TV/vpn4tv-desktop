@@ -9,6 +9,11 @@ const repositoryRoot = path.resolve(
 
 export function findBoxDirectory(): string {
   const candidates = [
+    // VPN4TV: VPN4TV_CORE names the core to build from, as scripts/build-daemon.sh
+    // takes it: a release is built from a checkout of its own commit while the
+    // main working tree goes on to something else (2026-12-14: a package built
+    // during an edit there took the unfinished code).
+    ...(process.env.VPN4TV_CORE ? [path.resolve(repositoryRoot, process.env.VPN4TV_CORE)] : []),
     // VPN4TV: our fork first — it carries the embedded bridges and the
     // vpn4tv config key the desktop daemon needs.
     path.resolve(repositoryRoot, "../sing-box-xhttp"),
