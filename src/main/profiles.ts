@@ -37,6 +37,8 @@ import {
   russiaDirectLabel,
   russiaDirectLine,
 } from "./vpn4tv/russiaDirectRuntime";
+import { type GenerationAnswer, GenerationWatch, parseGeneration } from "./vpn4tv/generation";
+import { resilientGet } from "./vpn4tv/onboarding";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
@@ -44,6 +46,8 @@ import {
   convertSubscription,
   hwid,
   forgetSubscriptionInfo,
+  knownGeneration,
+  rememberGeneration,
   rememberRuDirect,
   rememberSubscriptionInfo,
   ruDirectOff,
@@ -312,6 +316,7 @@ async function fetchRemoteProfile(
   // A response that already is a sing-box config passes through untouched.
   if (profileId !== undefined) {
     rememberSubscriptionInfo(profileId, response.headers);
+    rememberGeneration(profileId, response.headers);
   }
   const subscription = await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES);
   const content = convertSubscription(subscription, stored);
@@ -1550,4 +1555,65 @@ export function registerProfiles() {
   );
   reconfigureAutoUpdate();
   watchServiceForRussiaDirect();
+  watchGeneration();
+}
+
+// VPN4TV: «download the key now» (vpn4tv/generation.ts). The key server and its
+// mirror are asked the app's usual way, a short wait each; the keys of our own
+// server whose last download carried a number are refreshed like the refresh
+// button does when the server's number has grown.
+const GENERATION_WAIT_MILLISECONDS = 5_000;
+const OWN_KEY_HOSTS = new Set(["api.vpn4tv.com", "bell.a4e.ar"]);
+
+async function askGeneration(): Promise<GenerationAnswer | null> {
+  const headers = { "User-Agent": `VPN4TV-Desktop/${__APP_VERSION__}` };
+  for (const url of ["https://api.vpn4tv.com/gen", "https://bell.a4e.ar/gen"]) {
+    const text = await resilientGet(url, headers, GENERATION_WAIT_MILLISECONDS);
+    const answer = text === null ? null : parseGeneration(text);
+    if (answer !== null) {
+      return answer;
+    }
+  }
+  return null;
+}
+
+function ownKeyServer(remoteUrl: string | undefined): boolean {
+  try {
+    return remoteUrl !== undefined && OWN_KEY_HOSTS.has(new URL(remoteUrl).host);
+  } catch {
+    return false;
+  }
+}
+
+function watchGeneration(): void {
+  new GenerationWatch({
+    schedule: (delayMs, action) => {
+      setTimeout(action, delayMs).unref();
+    },
+    random: (untilMs) => Math.random() * untilMs,
+    ask: askGeneration,
+    known: () => {
+      const known = new Map<string, number>();
+      for (const profile of listProfiles()) {
+        if (profile.type !== "remote" || !ownKeyServer(profile.remoteUrl)) {
+          continue;
+        }
+        const generation = knownGeneration(profile.id);
+        if (generation !== null) {
+          known.set(profile.id, generation);
+        }
+      }
+      return known;
+    },
+    refresh: async (id) => {
+      try {
+        console.info("vpn4tv: key refresh: the key server called for it");
+        await updateRemoteProfile(id);
+        return true;
+      } catch (error) {
+        console.warn("vpn4tv: key refresh on the server's call failed:", errorMessage(error));
+        return false;
+      }
+    },
+  }).start();
 }

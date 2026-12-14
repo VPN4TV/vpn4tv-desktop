@@ -8,6 +8,7 @@
 
 import { Preference } from "../database";
 import { generateConfig, type GenerateOptions, type PerAppProxy } from "./generator";
+import { generationOfHeader } from "./generation";
 import {
   deviceHeaders,
   newHwid,
@@ -235,6 +236,25 @@ function userInfoPreference(profileId: string): Preference<string> {
 }
 
 /** Remember what the subscription headers said, so the home screen can show it. */
+function generationPreference(profileId: string): Preference<number | null> {
+  return new Preference<number | null>(`vpn4tv_generation_${profileId}`, null, (value) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null,
+  );
+}
+
+/**
+ * Keep the generation the key's download carried (x-vpn4tv-gen, generation.ts);
+ * none (a key of another service, or our server with the signal off) forgets
+ * it, and the key takes no part.
+ */
+export function rememberGeneration(profileId: string, headers: Headers): void {
+  generationPreference(profileId).set(generationOfHeader(headers.get("x-vpn4tv-gen")));
+}
+
+export function knownGeneration(profileId: string): number | null {
+  return generationPreference(profileId).get();
+}
+
 export function rememberSubscriptionInfo(profileId: string, headers: Headers): void {
   const info = parseUserInfo(headers.get("subscription-userinfo"));
   if (info === undefined) {
