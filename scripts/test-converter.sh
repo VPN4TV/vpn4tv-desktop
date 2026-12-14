@@ -62,7 +62,9 @@ cat > "$OUT/tsconfig.json" <<EOF
     "$PWD/src/main/vpn4tv/supportReportText.ts",
     "$PWD/src/main/vpn4tv/supportReportText.test.ts",
     "$PWD/src/main/vpn4tv/serversOrder.ts",
-    "$PWD/src/main/vpn4tv/serversOrder.test.ts"
+    "$PWD/src/main/vpn4tv/serversOrder.test.ts",
+    "$PWD/src/main/vpn4tv/pastTunnel.ts",
+    "$PWD/src/main/vpn4tv/pastTunnel.test.ts"
   ]
 }
 EOF

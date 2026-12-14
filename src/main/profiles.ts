@@ -39,6 +39,14 @@ import {
 } from "./vpn4tv/russiaDirectRuntime";
 import { type GenerationAnswer, GenerationWatch, parseGeneration } from "./vpn4tv/generation";
 import { resilientGet } from "./vpn4tv/onboarding";
+import {
+  type PastTunnelWay,
+  applyPastTunnel,
+  blamesPastTunnel,
+  newPastTunnelWay,
+  parsePastTunnelWay,
+  pastTunnelFetch,
+} from "./vpn4tv/pastTunnel";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
@@ -271,6 +279,76 @@ async function fetchRemoteContent(remoteUrl: string, profileId?: string): Promis
   return (await fetchRemoteProfile(remoteUrl, profileId)).content;
 }
 
+// VPN4TV: the way past the tunnel of the running service (vpn4tv/pastTunnel.ts)
+// as the last start gave it to the daemon; none while the service is down (the
+// app goes direct anyway). Kept in the settings too: a service the daemon kept
+// running through a restart or an update of the app still has its inbound.
+const pastTunnelPreference = new Preference<PastTunnelWay | null>(
+  "vpn4tv_past_tunnel",
+  null,
+  parsePastTunnelWay,
+);
+
+function wayPastTunnel(): PastTunnelWay | null {
+  return daemonState.connection.phase === "connected" &&
+    daemonState.status === ServiceStatus_Type.STARTED
+    ? pastTunnelPreference.get()
+    : null;
+}
+
+/**
+ * The key's download, as Android's HwidService.fetchSubscription: the app's
+ * usual way (through the tunnel while it is up), and when that fails for any
+ * reason but the server's own answer, once more past the tunnel. With
+ * pastTunnelFirst the other way round: the download the key server itself
+ * called for, most likely because the servers of the key in use are gone and
+ * the tunnel with them.
+ */
+async function fetchKey(
+  requestUrl: URL,
+  headers: Headers,
+  pastTunnelFirst: boolean,
+): Promise<Response> {
+  const past = async (): Promise<Response | null> => {
+    const way = wayPastTunnel();
+    if (way === null) {
+      return null;
+    }
+    try {
+      const response = await pastTunnelFetch(way, requestUrl.href, {
+        headers: Object.fromEntries(headers.entries()),
+        timeoutMs: REMOTE_REQUEST_TIMEOUT_MILLISECONDS,
+        maximumBytes: MAXIMUM_REMOTE_PROFILE_BYTES,
+      });
+      console.info(`vpn4tv: key: ${requestUrl.host} answered past the tunnel (${response.status})`);
+      return response;
+    } catch (error) {
+      console.warn(`vpn4tv: key: ${requestUrl.host} past the tunnel failed: ${errorMessage(error)}`);
+      return null;
+    }
+  };
+  if (pastTunnelFirst) {
+    const response = await past();
+    if (response !== null && response.status === 200) {
+      return response;
+    }
+  }
+  try {
+    return await fetch(requestUrl, {
+      headers,
+      signal: AbortSignal.timeout(REMOTE_REQUEST_TIMEOUT_MILLISECONDS),
+    });
+  } catch (error) {
+    // The server's own error is an answer and comes back above: the way to it
+    // is fine, another way would hear the same.
+    const response = pastTunnelFirst ? null : await past();
+    if (response === null) {
+      throw error;
+    }
+    return response;
+  }
+}
+
 // Mirrors libbox's HTTPClient (experimental/libbox/http.go): SetURL turns
 // URL userinfo into a basic Authorization header, and Execute accepts only
 // HTTP 200, reporting other statuses as "HTTP <Status>: <body>".
@@ -278,6 +356,7 @@ async function fetchRemoteProfile(
   remoteUrl: string,
   profileId?: string,
   stored?: string,
+  pastTunnelFirst = false,
 ): Promise<{ content: string; routingChanged: boolean; servers: string }> {
   const requestUrl = new URL(remoteUrl);
   // VPN4TV: identify the install and the platform — the backend tailors the
@@ -292,10 +371,7 @@ async function fetchRemoteProfile(
     requestUrl.username = "";
     requestUrl.password = "";
   }
-  const response = await fetch(requestUrl, {
-    headers,
-    signal: AbortSignal.timeout(REMOTE_REQUEST_TIMEOUT_MILLISECONDS),
-  });
+  const response = await fetchKey(requestUrl, headers, pastTunnelFirst);
   if (response.status !== 200) {
     const status =
       response.statusText === ""
@@ -709,12 +785,38 @@ async function startServiceNow(
       await checkConfig(prepared.content);
     }
     const options = await oomStartOptions();
+    // VPN4TV: and a way past the tunnel for the app's own requests to the key
+    // servers (pastTunnel.ts), in what the daemon is handed and nowhere else.
+    // A start that fails on it is tried again without it.
+    const service = desktopService;
+    const way = await newPastTunnelWay().catch(() => null);
+    let wayApplied = false;
+    pastTunnelPreference.set(null);
+    const handOver = async (configContent: string): Promise<void> => {
+      const withWay = way === null ? null : applyPastTunnel(configContent, way);
+      wayApplied = false;
+      if (withWay !== null && withWay.applied) {
+        try {
+          await service.startService({ configContent: withWay.content, options });
+          wayApplied = true;
+          return;
+        } catch (error) {
+          if (!blamesPastTunnel(errorMessage(error))) {
+            throw error;
+          }
+          console.warn(
+            `vpn4tv: start with the way past the tunnel failed, starting without it: ${errorMessage(error)}`,
+          );
+        }
+      }
+      await service.startService({ configContent, options });
+    };
     const daemonWasUp = daemonState.connection.phase === "connected";
     const startedAt = Date.now();
     russiaDirect.armForStart(prepared);
     let ran = prepared;
     try {
-      await desktopService.startService({ configContent: prepared.content, options });
+      await handOver(prepared.content);
     } catch (error) {
       if (daemonWasUp && daemonDiedDuringCall(error)) {
         // The core died taking the config. The system restarts the daemon,
@@ -738,7 +840,7 @@ async function startServiceNow(
       const message = errorMessage(error);
       console.warn(`vpn4tv: start with Russia direct failed, retrying without it: ${message}`);
       try {
-        await desktopService.startService({ configContent: fallback, options });
+        await handOver(fallback);
       } catch (retryError) {
         console.error(`vpn4tv: start without Russia direct failed too: ${errorMessage(retryError)}`);
         russiaDirect.onStopped();
@@ -753,6 +855,8 @@ async function startServiceNow(
         usesDnsRu: false,
       };
     }
+    pastTunnelPreference.set(wayApplied ? way : null);
+    console.info(`vpn4tv: way past the tunnel for the key servers: ${wayApplied ? "on" : "none"}`);
     logRussiaDirect(ran);
     writeOutlineKeyLines(outlineOutcomes, false, false);
     russiaDirect.recordApplied(russiaDirectLabel(wanted.offReason), ran);
@@ -1103,7 +1207,7 @@ function intervalOrDefault(profile: ProfileMetadata): number {
   return DEFAULT_UPDATE_INTERVAL_MINUTES;
 }
 
-function updateRemoteProfile(id: string): Promise<void> {
+function updateRemoteProfile(id: string, pastTunnelFirst = false): Promise<void> {
   return runProfileOperation(id, async () => {
     const profile = findProfile(id);
     if (profile.type !== "remote" || !profile.remoteUrl) {
@@ -1114,6 +1218,7 @@ function updateRemoteProfile(id: string): Promise<void> {
       profile.remoteUrl,
       profile.id,
       stored ?? undefined,
+      pastTunnelFirst,
     );
     await checkConfig(remoteContent);
     const record = await readIfExists(serversRecordPath(profile.id));
@@ -1559,15 +1664,36 @@ export function registerProfiles() {
 }
 
 // VPN4TV: «download the key now» (vpn4tv/generation.ts). The key server and its
-// mirror are asked the app's usual way, a short wait each; the keys of our own
-// server whose last download carried a number are refreshed like the refresh
-// button does when the server's number has grown.
+// mirror are asked past the tunnel when there is one to go past (the number
+// matters most when the tunnel carries nothing), then the app's usual way, a
+// short wait each; the keys of our own server whose last download carried a
+// number are refreshed like the refresh button does when the server's number
+// has grown, that download past the tunnel first as well.
 const GENERATION_WAIT_MILLISECONDS = 5_000;
 const OWN_KEY_HOSTS = new Set(["api.vpn4tv.com", "bell.a4e.ar"]);
 
 async function askGeneration(): Promise<GenerationAnswer | null> {
   const headers = { "User-Agent": `VPN4TV-Desktop/${__APP_VERSION__}` };
-  for (const url of ["https://api.vpn4tv.com/gen", "https://bell.a4e.ar/gen"]) {
+  const urls = ["https://api.vpn4tv.com/gen", "https://bell.a4e.ar/gen"];
+  const way = wayPastTunnel();
+  if (way !== null) {
+    for (const url of urls) {
+      try {
+        const response = await pastTunnelFetch(way, url, {
+          headers,
+          timeoutMs: GENERATION_WAIT_MILLISECONDS,
+          maximumBytes: 4096,
+        });
+        const answer = response.status === 200 ? parseGeneration(await response.text()) : null;
+        if (answer !== null) {
+          return answer;
+        }
+      } catch {
+        // Passed over: the mirror next, then the usual way.
+      }
+    }
+  }
+  for (const url of urls) {
     const text = await resilientGet(url, headers, GENERATION_WAIT_MILLISECONDS);
     const answer = text === null ? null : parseGeneration(text);
     if (answer !== null) {
@@ -1608,7 +1734,7 @@ function watchGeneration(): void {
     refresh: async (id) => {
       try {
         console.info("vpn4tv: key refresh: the key server called for it");
-        await updateRemoteProfile(id);
+        await updateRemoteProfile(id, true);
         return true;
       } catch (error) {
         console.warn("vpn4tv: key refresh on the server's call failed:", errorMessage(error));
