@@ -22,7 +22,6 @@ export const BRIDGE_PORTS = {
   base: 42890, // xray bucket
   outlineOffset: 1000, // outline bucket = base + 1000
   wireguardOffset: 2000, // wireproxy bucket = base + 2000
-  olcrtcOffset: 3000, // olcrtc bucket = base + 3000
   trusttunnelOffset: 4000, // trusttunnel bucket = base + 4000
 } as const;
 
@@ -123,18 +122,6 @@ export function generateConfig(input: ProxyConfig[], options: GenerateOptions = 
     proxy.outbound = { ...socksLoopback(proxy.tag, port, true), domain_strategy: "ipv4_only" };
   }
 
-  // olcRTC: the link goes to the bridge whole; sing-box resolves before CONNECT,
-  // the far end only dials what the SOCKS request names. TCP only by design.
-  const olcrtcUrls: string[] = [];
-  for (const proxy of proxies) {
-    if (!proxy.olcrtcUrl) {
-      continue;
-    }
-    const port = BRIDGE_PORTS.base + BRIDGE_PORTS.olcrtcOffset + olcrtcUrls.length;
-    olcrtcUrls.push(proxy.olcrtcUrl);
-    proxy.outbound = { ...socksLoopback(proxy.tag, port), domain_strategy: "ipv4_only" };
-  }
-
   // TrustTunnel: the official client next to the daemon, one per link. TCP
   // only: the client's SOCKS UDP relay takes datagrams from any local process.
   const ttUrls: string[] = [];
@@ -186,12 +173,6 @@ export function generateConfig(input: ProxyConfig[], options: GenerateOptions = 
     bridges.wireproxy = buildEndpointConfig(
       wireguardInis.map((ini) => ({ ini })),
       BRIDGE_PORTS.base + BRIDGE_PORTS.wireguardOffset,
-    );
-  }
-  if (olcrtcUrls.length > 0) {
-    bridges.olcrtc = buildEndpointConfig(
-      olcrtcUrls.map((url) => ({ url })),
-      BRIDGE_PORTS.base + BRIDGE_PORTS.olcrtcOffset,
     );
   }
   if (ttUrls.length > 0) {
@@ -251,7 +232,6 @@ function reachesBridge(proxy: ProxyConfig): boolean {
     proxy.outlineUrl !== undefined ||
     proxy.outlineDynamicUrl !== undefined ||
     proxy.awgIni !== undefined ||
-    proxy.olcrtcUrl !== undefined ||
     proxy.ttUrl !== undefined
   );
 }
@@ -276,7 +256,7 @@ export function tcpDnsType(type: string): string {
 
 /**
  * Whether sing-box can send UDP through outbound, one of a generated profile's
- * proxies: the socks outbounds to olcRTC and TrustTunnel carry TCP only, the
+ * proxies: the socks outbound to TrustTunnel carries TCP only, the
  * vless outbound to the xray bridge carries XUDP, Outline and AmneziaWG carry
  * UDP over TCP, naive only with UDP over TCP on, http never.
  */
@@ -306,7 +286,7 @@ const NOT_PROXIES = new Set(["selector", "urltest", "direct", "block", "dns"]);
 /**
  * outbound is a proxy sing-box cannot send UDP through (carriesUdp): naive
  * without UDP over TCP (our naive servers are Caddy's forwardproxy, which does
- * not speak it), http, the socks outbounds to olcRTC and TrustTunnel. Chosen by
+ * not speak it), http, the socks outbound to TrustTunnel. Chosen by
  * hand, it leaves UDP nowhere to go: the core refuses it at once (2026-11-25),
  * and a remote DNS server asked over UDP answers nothing, so where such a proxy
  * can be picked dns-remote goes over TCP, as through a bridge.
@@ -340,7 +320,6 @@ function allTcpBridged(proxies: ProxyConfig[]): boolean {
       proxy.outlineUrl !== undefined ||
       proxy.outlineDynamicUrl !== undefined ||
       proxy.awgIni !== undefined ||
-      proxy.olcrtcUrl !== undefined ||
       proxy.ttUrl !== undefined,
   );
 }
@@ -438,7 +417,7 @@ function buildRoute(proxies: ProxyConfig[], lanBypass: boolean, perApp?: PerAppP
   }
   // UDP never goes "direct" behind the user's back: that sent QUIC, calls and
   // WebRTC around the tunnel with the real address. A profile where no proxy
-  // carries UDP (only olcRTC or TrustTunnel) refuses UDP outright, last: apps
+  // carries UDP (only TrustTunnel) refuses UDP outright, last: apps
   // take it as "no QUIC" and fall back to TCP at once. The clock sync (NTP)
   // goes direct just ahead of it; Russia direct goes ahead of both.
   if (!proxies.some((proxy) => carriesUdp(proxy.outbound))) {

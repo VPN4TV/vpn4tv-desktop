@@ -104,22 +104,13 @@ test("trusttunnel: a label after '#' names the server and stays out of the link"
   assert.equal(parseSubscription(`tt://?Ab Cd${payload}#US10T`).length, 0);
 });
 
-test("olcrtc: the link goes to the bridge whole, the comment names the server", () => {
+test("olcrtc: removed, a link is not a server and the servers next to it stay", () => {
   const key = "0123456789abcdef".repeat(4);
   const link = `olcrtc://jitsi?datachannel@https://meet.example.org/room-42#${key}$RU%20/%20whitelist`;
-  const [proxy] = parseSubscription(link);
-  assert.equal(proxy.type, "olcrtc");
-  assert.equal(proxy.tag, "RU / whitelist");
-  assert.equal(proxy.server, "meet.example.org");
-  assert.equal(proxy.olcrtcUrl, link);
-  const config = parseGenerated([proxy]);
-  const outbound = (config.outbounds as any[]).find((entry) => entry.tag === "RU / whitelist");
-  assert.equal(outbound.type, "socks");
-  assert.equal(outbound.server_port, BRIDGE_PORTS.base + BRIDGE_PORTS.olcrtcOffset);
-  assert.equal(config[BRIDGE_CONFIG_KEY].olcrtc.endpoints[0].url, link);
-  assert.equal(config[BRIDGE_CONFIG_KEY].olcrtc.endpoints[0].listen, BRIDGE_PORTS.socksHost);
-  // A link without a valid key is not a server.
-  assert.equal(parseSubscription("olcrtc://jitsi?datachannel@https://meet.example.org/r#short").length, 0);
+  assert.equal(parseSubscription(link).length, 0);
+  const proxies = parseSubscription(`${link}\ntrojan://fake-password@fi.example.net:443?security=tls&sni=fi.example.net&type=tcp#FI`);
+  assert.deepEqual(proxies.map((proxy) => proxy.tag), ["FI"]);
+  assert.equal(parseGenerated(proxies)[BRIDGE_CONFIG_KEY]?.olcrtc, undefined);
 });
 
 test("shadowsocks: plain is native, prefixed goes to the outline bridge", () => {

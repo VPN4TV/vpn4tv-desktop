@@ -5,7 +5,7 @@
 // reach. Without credentials any of them can connect to a bridge, go out
 // through our server and learn its address: the "local proxy" leak
 // (runetfreedom, 2026-04). So every SOCKS5 bridge inbound (Outline, AmneziaWG,
-// olcRTC, TrustTunnel) requires a username and password, and every socks
+// TrustTunnel) requires a username and password, and every socks
 // outbound sing-box aims at one carries them. xray's inbound is VLESS with a
 // random UUID that the generator writes, which serves the same purpose.
 //
@@ -18,7 +18,7 @@ import { randomBytes } from "node:crypto";
 import { BRIDGE_CONFIG_KEY, BRIDGE_PORTS } from "./generator";
 import { type Json, asObject, parseJsonObject, str } from "./support";
 
-const SOCKS_BRIDGES = ["outline", "wireproxy", "olcrtc", "trusttunnel"];
+const SOCKS_BRIDGES = ["outline", "wireproxy", "trusttunnel"];
 
 export const bridgeUsername = randomBytes(8).toString("hex");
 export const bridgePassword = randomBytes(24).toString("hex");

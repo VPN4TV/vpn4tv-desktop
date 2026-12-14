@@ -43,7 +43,6 @@ const LINKS = {
   outline: `ss://${b64("chacha20-ietf-poly1305:fake-password")}@192.0.2.20:443/?outline=1&prefix=%16%03%01#OL`,
   awg: `wg://192.0.2.30:51820?private_key=${wgKey}&peer_public_key=${wgKey}&local_address=10.8.0.2%2F32&awg_jc=4&awg_h1=1&awg_h2=2&awg_h3=3&awg_h4=4#AWG`,
   tt: "tt://?AAEBAQtleGFtcGxlLm5ldA#TT",
-  olcrtc: `olcrtc://telemost?mode=x@https://telemost.example.net/j/1#${"ab".repeat(32)}$OLC`,
 } as const;
 
 const PROBE = { dohUrl: "https://9.9.9.9/dns-query", udpServer: "9.9.9.9", dohWorks: true };
@@ -62,7 +61,7 @@ const ONLY_SELECTED = base(["vless", "trojan"], { perApp: { mode: "include", app
 const ALL_EXCEPT = base(["vless", "trojan"], { perApp: { mode: "exclude", apps: ["steam.exe"] } });
 const NO_LAN = base(["vless"], { lanBypass: false });
 const XHTTP = base(["xhttp", "vless"]);
-const TCP_BRIDGES = base(["outline", "awg", "tt", "olcrtc"]);
+const TCP_BRIDGES = base(["outline", "awg", "tt"]);
 const NO_IPV6 = base(["vless"], {}, true);
 const FIXTURES: Record<string, string> = {
   MIXED,
@@ -305,13 +304,13 @@ test("bridges only: ipv4_only stays, Outline and AmneziaWG carry UDP so nothing 
   assertBlock(input, out, { withSets: true });
   assert.equal(out.dns.strategy, "ipv4_only");
   assert.equal(routeRules(out).some((rule) => rule.network === "udp"), false);
-  for (const bridge of ["outline", "wireproxy", "olcrtc", "trusttunnel"]) {
+  for (const bridge of ["outline", "wireproxy", "trusttunnel"]) {
     assert.ok(out.vpn4tv?.[bridge], bridge);
   }
 });
 
 test("TCP-only bridges: Russia direct goes ahead of the clock sync and the UDP refusal", () => {
-  const out = parse(applyRussiaDirect(base(["tt", "olcrtc"]), ON).content);
+  const out = parse(applyRussiaDirect(base(["tt"]), ON).content);
   const rules = routeRules(out);
   assert.deepEqual(rules.at(-1), { network: "udp", action: "reject" });
   assert.deepEqual(rules.at(-2), { network: "udp", port: 123, action: "route", outbound: "direct" });
