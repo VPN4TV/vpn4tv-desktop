@@ -171,6 +171,11 @@ function buildBoxdd(
       "./cmd/internal/build_boxdd",
       `-target=${goOperatingSystem}/${goArchitecture}`,
       `-output=${outputPath}`,
+      // VPN4TV: what the daemon compares an update's installer with. Without
+      // it that is the core's version, which every installer of ours is
+      // older than (1.0.0-beta.N against 1.14.0-…): the update from the app
+      // stopped at "This installer is not newer" each time.
+      `-application-version=${readApplicationVersion()}`,
     ],
     environment,
     singBoxDirectory,

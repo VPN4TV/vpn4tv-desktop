@@ -29,6 +29,9 @@ esac
 
 mkdir -p "$(dirname "$OUTPUT")"
 echo "==> building the daemon for $OS/$ARCH with $($GO version)"
-(cd "$CORE" && "$GO" run ./cmd/internal/build_boxdd -target "$OS/$ARCH" -output "$OUTPUT")
+# The application's version goes into the daemon: an update's installer is
+# compared with it (see scripts/package.ts).
+VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' version.json)
+(cd "$CORE" && "$GO" run ./cmd/internal/build_boxdd -target "$OS/$ARCH" -output "$OUTPUT" -application-version "$VERSION")
 echo "==> $OUTPUT"
 ls -la "$OUTPUT"

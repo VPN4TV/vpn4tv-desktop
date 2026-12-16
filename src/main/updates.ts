@@ -267,7 +267,8 @@ async function fetchReleases(): Promise<AppcastRelease[]> {
   if (process.platform === "darwin") {
     return fetchMacReleases();
   }
-  const feed = (await fetchFeed(APPCAST_URL)) as { releases?: unknown };
+  // VPN4TV_UPDATE_FEED points this one elsewhere too, for the update test.
+  const feed = (await fetchFeed(process.env.VPN4TV_UPDATE_FEED || APPCAST_URL)) as { releases?: unknown };
   if (!Array.isArray(feed.releases)) {
     throw new Error("update feed has no releases");
   }
