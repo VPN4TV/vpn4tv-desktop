@@ -120,6 +120,13 @@ function readArtifactSigningSettings(value: unknown): ArtifactSigningSettings {
  * The service is on the network, hence the second and third try.
  */
 async function signWithArtifactSigning(settings: ArtifactSigningSettings, filePath: string): Promise<void> {
+  // A library that came signed by its maker (Microsoft's d3dcompiler_47.dll,
+  // dxil.dll) keeps that signature: ours would replace it. The executables
+  // are always ours to sign.
+  if (filePath.toLowerCase().endsWith(".dll") && carriesAuthenticodeSignature(filePath)) {
+    console.log(`[package] ${path.basename(filePath)} is signed by its maker, left as it is`);
+    return;
+  }
   const commandArguments = [
     "--storetype",
     "TRUSTEDSIGNING",
@@ -142,6 +149,32 @@ async function signWithArtifactSigning(settings: ArtifactSigningSettings, filePa
     }
   }
   throw new Error(`sign ${path.basename(filePath)}`, { cause: lastError });
+}
+
+/**
+ * Whether a Windows executable or library has a signature inside: a
+ * certificate table (data directory 4 of the PE header) that is not empty.
+ * Says nothing about whose it is or whether it holds.
+ */
+function carriesAuthenticodeSignature(filePath: string): boolean {
+  const file = fs.readFileSync(filePath);
+  if (file.length < 0x40 || file.readUInt16LE(0) !== 0x5a4d) {
+    return false;
+  }
+  const header = file.readUInt32LE(0x3c);
+  if (header + 24 + 2 > file.length || file.readUInt32LE(header) !== 0x00004550) {
+    return false;
+  }
+  const optionalHeader = header + 24;
+  const magic = file.readUInt16LE(optionalHeader);
+  // The data directories follow 96 bytes of a 32-bit optional header and 112
+  // of a 64-bit one; each entry is an address and a size.
+  const directories = optionalHeader + (magic === 0x20b ? 112 : 96);
+  const certificateTable = directories + 4 * 8;
+  if (certificateTable + 8 > file.length) {
+    return false;
+  }
+  return file.readUInt32LE(certificateTable) !== 0 && file.readUInt32LE(certificateTable + 4) !== 0;
 }
 
 function goEnvironment(): NodeJS.ProcessEnv {
@@ -542,10 +575,13 @@ async function runWindowsElectronBuilder(
             : signingConfiguration.artifactSigning !== undefined
               ? {
                   artifactName,
+                  // The libraries too, not only the executables: Electron's
+                  // come unsigned, and so does libcronet.dll.
+                  signExts: [".dll"],
                   signtoolOptions: {
                     // Every file electron-builder signs (the executables, the
-                    // uninstaller, the installer) goes through this instead
-                    // of a certificate file.
+                    // libraries, the uninstaller, the installer) goes through
+                    // this instead of a certificate file.
                     sign: (configuration: { path: string }) =>
                       signWithArtifactSigning(signingConfiguration.artifactSigning!, configuration.path),
                     publisherName: signingConfiguration.artifactSigning.publisher,
