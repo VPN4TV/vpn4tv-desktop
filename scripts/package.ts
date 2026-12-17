@@ -41,6 +41,107 @@ const goVersion = readGoVersion();
 interface WindowsSigningConfiguration {
   certificateFile: string;
   certificatePassword: string;
+  // VPN4TV: the company's code signing (Azure Artifact Signing); with it the
+  // certificate file above is not used.
+  artifactSigning?: ArtifactSigningSettings;
+}
+
+/**
+ * VPN4TV: Azure Artifact Signing holds the key and signs a digest we send;
+ * jsign does that from any system with Java, so the Windows packages are still
+ * built on the Mac. The account's coordinates and the credentials of the
+ * identity allowed to sign come from a file outside the repository:
+ *
+ *   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+ *   ARTIFACT_SIGNING_ENDPOINT   e.g. eus.codesigning.azure.net
+ *   ARTIFACT_SIGNING_ACCOUNT, ARTIFACT_SIGNING_PROFILE
+ *
+ * signing.local.json: {"windows": {"artifactSigning": {"environmentFile":
+ * "<that file>", "publisher": "<the certificate's organization>"}}}.
+ */
+interface ArtifactSigningSettings {
+  publisher: string;
+  jsign: string;
+  endpoint: string;
+  alias: string;
+  /** Only the three AZURE_* credentials: they reach jsign and nothing else. */
+  credentials: NodeJS.ProcessEnv;
+}
+
+const ARTIFACT_SIGNING_KEYS = [
+  "AZURE_TENANT_ID",
+  "AZURE_CLIENT_ID",
+  "AZURE_CLIENT_SECRET",
+  "ARTIFACT_SIGNING_ENDPOINT",
+  "ARTIFACT_SIGNING_ACCOUNT",
+  "ARTIFACT_SIGNING_PROFILE",
+] as const;
+
+function readArtifactSigningSettings(value: unknown): ArtifactSigningSettings {
+  const settings = value as { environmentFile?: unknown; publisher?: unknown; jsign?: unknown };
+  if (typeof settings.environmentFile !== "string" || settings.environmentFile === "") {
+    throw new Error(`${path.basename(signingConfigurationPath)}: artifactSigning.environmentFile is missing`);
+  }
+  if (typeof settings.publisher !== "string" || settings.publisher === "") {
+    throw new Error(`${path.basename(signingConfigurationPath)}: artifactSigning.publisher is missing`);
+  }
+  const environmentFile = settings.environmentFile.startsWith("~/")
+    ? path.join(process.env.HOME ?? "", settings.environmentFile.slice(2))
+    : path.resolve(repositoryRoot, settings.environmentFile);
+  const values = new Map<string, string>();
+  for (const line of fs.readFileSync(environmentFile, "utf-8").split("\n")) {
+    const match = /^([A-Z_]+)=(.*)$/u.exec(line.trim());
+    if (match !== null) {
+      values.set(match[1]!, match[2]!);
+    }
+  }
+  for (const key of ARTIFACT_SIGNING_KEYS) {
+    if ((values.get(key) ?? "") === "") {
+      throw new Error(`the signing environment file has no ${key}`);
+    }
+  }
+  return {
+    publisher: settings.publisher,
+    jsign: typeof settings.jsign === "string" && settings.jsign !== "" ? settings.jsign : "jsign",
+    endpoint: values.get("ARTIFACT_SIGNING_ENDPOINT")!,
+    alias: `${values.get("ARTIFACT_SIGNING_ACCOUNT")!}/${values.get("ARTIFACT_SIGNING_PROFILE")!}`,
+    credentials: {
+      AZURE_TENANT_ID: values.get("AZURE_TENANT_ID")!,
+      AZURE_CLIENT_ID: values.get("AZURE_CLIENT_ID")!,
+      AZURE_CLIENT_SECRET: values.get("AZURE_CLIENT_SECRET")!,
+    },
+  };
+}
+
+/**
+ * Signs one file in place. The credentials go to jsign through its environment
+ * (it reads AZURE_* by itself), so they are in no command line; the time stamp
+ * the three-day certificates need is added by jsign for this kind of store.
+ * The service is on the network, hence the second and third try.
+ */
+async function signWithArtifactSigning(settings: ArtifactSigningSettings, filePath: string): Promise<void> {
+  const commandArguments = [
+    "--storetype",
+    "TRUSTEDSIGNING",
+    "--keystore",
+    settings.endpoint,
+    "--alias",
+    settings.alias,
+    "--replace",
+    filePath,
+  ];
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await runCheckedConcurrent(settings.jsign, commandArguments, { ...process.env, ...settings.credentials });
+      return;
+    } catch (error) {
+      lastError = error;
+      console.warn(`[package] signing ${path.basename(filePath)}: attempt ${attempt} failed`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5_000));
+    }
+  }
+  throw new Error(`sign ${path.basename(filePath)}`, { cause: lastError });
 }
 
 function goEnvironment(): NodeJS.ProcessEnv {
@@ -366,6 +467,14 @@ function readWindowsSigningConfiguration(): WindowsSigningConfiguration | null {
     });
   }
   const windows = (value as { windows?: unknown } | null)?.windows;
+  const artifactSigning = (windows as { artifactSigning?: unknown } | null)?.artifactSigning;
+  if (typeof artifactSigning === "object" && artifactSigning !== null) {
+    return {
+      certificateFile: "",
+      certificatePassword: "",
+      artifactSigning: readArtifactSigningSettings(artifactSigning),
+    };
+  }
   if (
     typeof windows !== "object" ||
     windows === null ||
@@ -430,13 +539,26 @@ async function runWindowsElectronBuilder(
         win:
           signingConfiguration === null
             ? { artifactName, forceCodeSigning: false }
-            : {
-                artifactName,
-                signtoolOptions: {
-                  certificateFile: signingConfiguration.certificateFile,
-                  certificatePassword: signingConfiguration.certificatePassword,
+            : signingConfiguration.artifactSigning !== undefined
+              ? {
+                  artifactName,
+                  signtoolOptions: {
+                    // Every file electron-builder signs (the executables, the
+                    // uninstaller, the installer) goes through this instead
+                    // of a certificate file.
+                    sign: (configuration: { path: string }) =>
+                      signWithArtifactSigning(signingConfiguration.artifactSigning!, configuration.path),
+                    publisherName: signingConfiguration.artifactSigning.publisher,
+                    signingHashAlgorithms: ["sha256"],
+                  },
+                }
+              : {
+                  artifactName,
+                  signtoolOptions: {
+                    certificateFile: signingConfiguration.certificateFile,
+                    certificatePassword: signingConfiguration.certificatePassword,
+                  },
                 },
-              },
         nsis: { artifactName, warningsAsErrors: false },
       },
     });
