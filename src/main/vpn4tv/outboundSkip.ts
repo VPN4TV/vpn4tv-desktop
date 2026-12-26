@@ -8,6 +8,12 @@
 // server whose REALITY key was empty). The parser drops what it can tell in
 // advance (usableReality in parser.ts); this is for the rest of that class,
 // whatever the core refuses in one server: the start is tried again without it.
+//
+// Here the app also has the core check a config before it keeps it, when a key
+// is added and at every refresh (Android checks nothing there), so one such
+// server kept the whole key from being added or refreshed:
+// generateSkippingRefused is that check, which leaves the refused server out
+// and generates again.
 
 import { type Json, asObject, parseJsonObject, str } from "./support";
 
@@ -113,6 +119,59 @@ export async function startSkippingRefused(
       }
       onSkip(next.tag, refusalReason(message));
       attempt = next.config;
+    }
+  }
+}
+
+/**
+ * The place among the config's servers (the groups, direct and the like are
+ * not counted) of its outbound number `index`; null when that one is no
+ * server. The generator writes the servers in the order it was given them, so
+ * this is the place in its input too.
+ */
+export function serverPosition(config: string, index: number): number | null {
+  const root = parseJsonObject(config);
+  const outbounds = root === null ? null : root.outbounds;
+  if (!Array.isArray(outbounds) || !Number.isInteger(index) || index < 0 || index >= outbounds.length) {
+    return null;
+  }
+  const failed = asObject(outbounds[index]);
+  if (failed === null || NOT_SERVERS.has(str(failed, "type"))) {
+    return null;
+  }
+  return outbounds.slice(0, index).filter((entry) => !NOT_SERVERS.has(str(asObject(entry), "type"))).length;
+}
+
+/**
+ * The config of `servers` that the core takes: generated, checked, and when
+ * the core refuses one server, generated again without it, up to MAX_SKIPPED
+ * servers. Any other error of the check, or one that leaves no way out (the
+ * only server, not a server), is thrown as it came. `onSkip` hears each server
+ * left out.
+ */
+export async function generateSkippingRefused<Server>(
+  servers: readonly Server[],
+  generate: (servers: Server[]) => string,
+  check: (config: string) => Promise<void>,
+  errorText: (error: unknown) => string,
+  onSkip: (server: Server, reason: string) => void,
+): Promise<string> {
+  let kept = [...servers];
+  for (let skipped = 0; ; skipped++) {
+    const config = generate([...kept]);
+    try {
+      await check(config);
+      return config;
+    } catch (error) {
+      const message = errorText(error);
+      const index = failedOutboundIndex(message);
+      const place =
+        index === null || skipped >= MAX_SKIPPED || kept.length <= 1 ? null : serverPosition(config, index);
+      if (place === null || place >= kept.length) {
+        throw error;
+      }
+      onSkip(kept[place], refusalReason(message));
+      kept = kept.filter((_, at) => at !== place);
     }
   }
 }

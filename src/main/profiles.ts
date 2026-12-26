@@ -52,7 +52,7 @@ import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
   autoConnectEnabled,
-  convertSubscription,
+  convertCheckedSubscription,
   hwid,
   forgetSubscriptionInfo,
   knownGeneration,
@@ -396,7 +396,9 @@ async function fetchRemoteProfile(
     rememberGeneration(profileId, response.headers);
   }
   const subscription = await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES);
-  const content = convertSubscription(subscription, stored);
+  // Checked by the core, and without the server it refuses, if there is one:
+  // it used to fail the whole key (vpn4tv/outboundSkip.ts).
+  const content = await convertCheckedSubscription(subscription, stored, checkConfig, errorMessage);
   // Which servers these are whatever their order: a refresh that only reorders
   // them does not restart a running service (vpn4tv/serversOrder.ts).
   const servers = subscriptionServersMark(subscription);
@@ -1632,9 +1634,17 @@ export async function importPastedContent(name: string, text: string): Promise<s
   const profile = await createProfile(
     /^https?:\/\/\S+$/iu.test(trimmed)
       ? { name, type: "remote", remoteUrl: trimmed, autoUpdate: true }
-      : { name, type: "local", content: convertSubscription(trimmed) },
+      : { name, type: "local", content: await convertCheckedKeys(trimmed) },
   );
   return profile.id;
+}
+
+/**
+ * VPN4TV: keys as text into a config the core takes, without the server it
+ * refuses, if there is one (vpn4tv/outboundSkip.ts).
+ */
+export async function convertCheckedKeys(text: string): Promise<string> {
+  return await convertCheckedSubscription(text, undefined, checkConfig, errorMessage);
 }
 
 export async function createProfile(init: ProfileCreate): Promise<ProfileMetadata> {

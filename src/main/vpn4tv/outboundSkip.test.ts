@@ -3,7 +3,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAX_SKIPPED, failedOutboundIndex, refusalReason, startSkippingRefused, withoutOutbound } from "./outboundSkip";
+import { generateConfig } from "./generator";
+import {
+  MAX_SKIPPED,
+  failedOutboundIndex,
+  generateSkippingRefused,
+  refusalReason,
+  serverPosition,
+  startSkippingRefused,
+  withoutOutbound,
+} from "./outboundSkip";
+import { parseSubscription, type ProxyConfig } from "./parser";
 
 function config(servers: string[], preferred?: string): string {
   const select: Record<string, unknown> = { type: "selector", tag: "select", outbounds: ["auto", ...servers] };
@@ -109,4 +119,111 @@ test("no more than the limit are left out of one start", async () => {
     ),
   );
   assert.equal(starts, MAX_SKIPPED + 1);
+});
+
+// The check when a key is added or refreshed.
+
+const ss = (tag: string, method = "aes-128-gcm"): string =>
+  `ss://${Buffer.from(`${method}:password`).toString("base64")}@192.0.2.1:8388#${tag}`;
+
+function proxies(...lines: string[]): ProxyConfig[] {
+  return parseSubscription(lines.join("\n"));
+}
+
+/** A check as the core's: refuses the first server whose method is «bogus», by its number in the config. */
+async function refusingBogus(text: string): Promise<void> {
+  const index = outbounds(text).findIndex((outbound) => outbound.method === "bogus");
+  if (index >= 0) {
+    throw new Error(`initialize outbound[${index}]: unknown method: bogus`);
+  }
+}
+
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+test("the place among the servers is the place in the generator's input", () => {
+  const generated = generateConfig(proxies(ss("A"), ss("B"), ss("C")));
+  const all = outbounds(generated);
+  ["A", "B", "C"].forEach((tag, place) => {
+    assert.equal(serverPosition(generated, all.findIndex((outbound) => outbound.tag === tag)), place, tag);
+  });
+  for (const group of ["auto", "select", "direct"]) {
+    assert.equal(serverPosition(generated, all.findIndex((outbound) => outbound.tag === group)), null, group);
+  }
+  assert.equal(serverPosition(generated, all.length), null);
+  assert.equal(serverPosition(generated, -1), null);
+  assert.equal(serverPosition("not json", 2), null);
+});
+
+test("a key is kept without the servers the core refuses", async () => {
+  const skipped: string[] = [];
+  const made = await generateSkippingRefused(
+    proxies(ss("A"), ss("B", "bogus"), ss("C"), ss("D", "bogus")),
+    (servers) => generateConfig(servers),
+    refusingBogus,
+    words,
+    (proxy, reason) => skipped.push(`${proxy.tag}: ${reason}`),
+  );
+  assert.deepEqual(skipped, ["B: unknown method: bogus", "D: unknown method: bogus"]);
+  assert.deepEqual(outbounds(made).find((outbound) => outbound.tag === "auto")?.outbounds, ["A", "C"]);
+  assert.deepEqual(outbounds(made).find((outbound) => outbound.tag === "select")?.outbounds, ["auto", "A", "C"]);
+  assert.ok(!made.includes("bogus"));
+});
+
+test("of two servers of one name the refused one goes, found by its place", async () => {
+  const skipped: ProxyConfig[] = [];
+  const made = await generateSkippingRefused(
+    proxies(ss("A"), ss("A", "bogus"), ss("B")),
+    (servers) => generateConfig(servers),
+    refusingBogus,
+    words,
+    (proxy) => skipped.push(proxy),
+  );
+  assert.deepEqual(skipped.map((proxy) => proxy.outbound.method), ["bogus"]);
+  assert.deepEqual(outbounds(made).find((outbound) => outbound.tag === "auto")?.outbounds, ["A", "B"]);
+});
+
+test("a key the core takes is generated and checked once", async () => {
+  let checks = 0;
+  const input = proxies(ss("A"), ss("B"));
+  const made = await generateSkippingRefused(
+    input,
+    (servers) => generateConfig(servers),
+    async () => {
+      checks++;
+    },
+    words,
+    () => assert.fail("nothing to leave out"),
+  );
+  assert.equal(checks, 1);
+  assert.equal(made, generateConfig(input));
+});
+
+test("the only server, another error and too many refusals are told as they came", async () => {
+  const generate = (servers: ProxyConfig[]): string => generateConfig(servers);
+  const none = (): void => {};
+  await assert.rejects(
+    generateSkippingRefused(proxies(ss("A", "bogus")), generate, refusingBogus, words, none),
+    /initialize outbound\[2\]: unknown method: bogus/,
+  );
+  // Every server refused: the last one is not left out, and its error is the one shown.
+  await assert.rejects(
+    generateSkippingRefused(proxies(ss("A", "bogus"), ss("B", "bogus")), generate, refusingBogus, words, none),
+    /unknown method: bogus/,
+  );
+  const other = async (): Promise<void> => {
+    throw new Error("initialize inbound[0]: something else");
+  };
+  await assert.rejects(generateSkippingRefused(proxies(ss("A"), ss("B")), generate, other, words, none), /something else/);
+  // A group named by the error is no server to leave out.
+  const group = async (): Promise<void> => {
+    throw new Error("initialize outbound[0]: missing tags");
+  };
+  await assert.rejects(generateSkippingRefused(proxies(ss("A"), ss("B")), generate, group, words, none), /missing tags/);
+  const bad = (count: number): string[] => Array.from({ length: count }, (_, at) => ss(`S${at}`, "bogus"));
+  await assert.rejects(
+    generateSkippingRefused(proxies(...bad(MAX_SKIPPED + 2), ss("Good")), generate, refusingBogus, words, none),
+    /unknown method: bogus/,
+  );
+  const few = await generateSkippingRefused(proxies(...bad(MAX_SKIPPED), ss("Good")), generate, refusingBogus, words, none);
+  assert.deepEqual(outbounds(few).find((outbound) => outbound.tag === "auto")?.outbounds, ["Good"]);
 });

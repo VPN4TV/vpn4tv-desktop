@@ -8,7 +8,7 @@
 import { BrowserWindow, ipcMain, shell } from "electron";
 
 import { VPN4TV_ONBOARDING_CALL, VPN4TV_ONBOARDING_EVENT } from "../../shared/ipc";
-import { createProfile, profilesState } from "../profiles";
+import { convertCheckedKeys, createProfile, profilesState } from "../profiles";
 import { convertSubscription, identity } from "./index";
 import {
   TELEGRAM_PROXY_URL,
@@ -165,7 +165,7 @@ async function importConfigs(entries: string[], version: string): Promise<string
     return name;
   }
 
-  const content = convertSubscription(entries.join("\n"));
+  const content = await convertCheckedKeys(entries.join("\n"));
   const name = uniqueName("VPN4TV");
   await createProfile({ name, type: "local", content });
   return name;

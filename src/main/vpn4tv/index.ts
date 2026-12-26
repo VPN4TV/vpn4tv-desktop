@@ -16,6 +16,7 @@ import {
   type DeviceIdentity,
   type SubscriptionUserInfo,
 } from "./onboarding";
+import { generateSkippingRefused } from "./outboundSkip";
 import { parseSubscription } from "./parser";
 import { parseNameList } from "./russiaDirect";
 import { serversMark, xrayIdOf } from "./serversOrder";
@@ -71,6 +72,31 @@ export function convertSubscription(content: string, stored?: string): string {
     ...generateOptions(),
     xrayId: stored === undefined ? undefined : xrayIdOf(stored),
   });
+}
+
+/**
+ * [convertSubscription] checked by the core (`check` rejects with its error):
+ * without the server it refuses, if there is one. Such a server used to keep
+ * the whole key from being added or refreshed (outboundSkip.ts).
+ */
+export async function convertCheckedSubscription(
+  content: string,
+  stored: string | undefined,
+  check: (config: string) => Promise<void>,
+  errorText: (error: unknown) => string,
+): Promise<string> {
+  const proxies = parseSubscription(content);
+  if (proxies.length === 0) {
+    throw new EmptySubscriptionError();
+  }
+  const options = { ...generateOptions(), xrayId: stored === undefined ? undefined : xrayIdOf(stored) };
+  return await generateSkippingRefused(
+    proxies,
+    (servers) => generateConfig(servers, options),
+    check,
+    errorText,
+    (proxy, reason) => console.warn(`vpn4tv: skipping '${proxy.tag}': the core refused it: ${reason}`),
+  );
 }
 
 function generateOptions(): GenerateOptions {
