@@ -11,11 +11,11 @@ import { refreshStep, serversMark, serversRecord, xrayIdOf } from "./serversOrde
 
 const ee =
   "vless://11111111-2222-3333-4444-555555555501@ee.example.net:443" +
-  "?security=reality&sni=www.example.com&fp=chrome&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision&type=tcp#EE1";
+  "?security=reality&sni=www.example.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=ab12&flow=xtls-rprx-vision&type=tcp#EE1";
 const al = "hysteria2://pass-al@al.example.net:443/?sni=example.net&insecure=0#AL2";
 const sg =
   "vless://11111111-2222-3333-4444-555555555503@sg.example.net:443" +
-  "?security=reality&sni=www.example.com&fp=chrome&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision&type=tcp#SG10";
+  "?security=reality&sni=www.example.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=ab12&flow=xtls-rprx-vision&type=tcp#SG10";
 const xh1 =
   "vless://11111111-2222-3333-4444-555555555511@cdn1.example.com:443" +
   "?security=tls&sni=cdn1.example.com&type=xhttp&path=%2Fdl&mode=packet-up#XH1";

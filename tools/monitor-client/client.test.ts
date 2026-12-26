@@ -12,10 +12,10 @@ import { bridgePorts, clientProfile, moveBridgePorts, parseListen, probeProfile 
 
 const reality =
   "vless://11111111-2222-3333-4444-555555555501@192.0.2.10:443" +
-  "?security=reality&sni=www.example.com&fp=chrome&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision&type=tcp#EE1";
+  "?security=reality&sni=www.example.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=ab12&flow=xtls-rprx-vision&type=tcp#EE1";
 const grpc =
   "vless://11111111-2222-3333-4444-555555555502@192.0.2.11:8444" +
-  "?security=reality&sni=m.example.com&fp=chrome&pbk=PUBKEY&type=grpc&serviceName=svc#EE1MOBILE";
+  "?security=reality&sni=m.example.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&type=grpc&serviceName=svc#EE1MOBILE";
 const xhttp =
   "vless://11111111-2222-3333-4444-555555555511@cdn1.example.com:443" +
   "?security=tls&sni=cdn1.example.com&type=xhttp&path=%2Fdl&mode=packet-up#XH1";

@@ -20,7 +20,7 @@ function convertSubscription(content: string): string {
 
 test("a proxy-URI subscription becomes a startable sing-box profile", () => {
   const subscription = [
-    "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=reality&sni=www.apple.com&pbk=K&sid=00#A",
+    "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=reality&sni=www.apple.com&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=00#A",
     "trojan://pw@b.example.com:443?sni=b.example.com#B",
   ].join("\n");
   const profile = JSON.parse(convertSubscription(subscription));

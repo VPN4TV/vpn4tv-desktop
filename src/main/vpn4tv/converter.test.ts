@@ -16,7 +16,7 @@ function parseGenerated(proxies: Parameters<typeof generateConfig>[0]): Record<s
 test("vless reality URI becomes a native sing-box outbound", () => {
   const uri =
     "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
-    "?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision&type=tcp#Server%20A";
+    "?security=reality&sni=www.apple.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=ab12&flow=xtls-rprx-vision&type=tcp#Server%20A";
   const [proxy] = parseSubscription(uri);
   assert.equal(proxy.tag, "Server A");
   assert.equal(proxy.server, "example.com");
@@ -25,7 +25,7 @@ test("vless reality URI becomes a native sing-box outbound", () => {
   assert.equal(proxy.outbound.flow, "xtls-rprx-vision");
   const tls = proxy.outbound.tls as Record<string, any>;
   assert.equal(tls.server_name, "www.apple.com");
-  assert.equal(tls.reality.public_key, "PUBKEY");
+  assert.equal(tls.reality.public_key, "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE");
   assert.equal(tls.utls.fingerprint, "chrome");
   assert.equal(proxy.xrayOutbound, undefined, "reality/tcp must not need the xray bridge");
 });
@@ -34,7 +34,7 @@ test("Xray's udp443 Vision is plain Vision for the core, the xray bridge keeps i
   // Support chat 2026-11-17: another service's key failed with «unsupported flow: xtls-rprx-vision-udp443».
   const uri =
     "vless://11111111-2222-3333-4444-555555555555@example.com:443" +
-    "?security=reality&sni=www.apple.com&fp=chrome&pbk=PUBKEY&sid=ab12&flow=xtls-rprx-vision-udp443&type=tcp#Z";
+    "?security=reality&sni=www.apple.com&fp=chrome&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=ab12&flow=xtls-rprx-vision-udp443&type=tcp#Z";
   const [proxy] = parseSubscription(uri);
   assert.equal(proxy.outbound.flow, "xtls-rprx-vision");
 });
@@ -528,4 +528,31 @@ test("a proxy without UDP is one that cannot carry it, not a group (naive: dns-r
   assert.equal(carriesNoUdp(ob("socks", { network: "tcp" })), true);
   for (const type of ["vless", "hysteria2", "trojan", "shadowsocks", "socks"]) assert.equal(carriesNoUdp(ob(type)), false, type);
   for (const type of ["selector", "urltest", "direct", "block", "dns"]) assert.equal(carriesNoUdp(ob(type)), false, type);
+});
+
+// ---- REALITY keys the core cannot take (Android report 3UAWQN, 2026-12-25) ----
+
+const REALITY_KEY = "Xj9-3kQw7Z_aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV";
+const realityLink = (pbk: string, sid = "0123abcd", name = "Server"): string =>
+  `vless://11111111-2222-3333-4444-555555555555@192.0.2.10:443?security=reality&sni=example.com&fp=chrome&pbk=${pbk}&sid=${sid}&type=tcp#${name}`;
+
+test("a REALITY key of 32 bytes with a hex short id is taken, anything else is not", async () => {
+  const { usableRealityKey } = await import("./parser");
+  assert.equal(REALITY_KEY.length, 43);
+  assert.equal(usableRealityKey(REALITY_KEY, "0123abcd"), true);
+  assert.equal(usableRealityKey(REALITY_KEY, ""), true);
+  assert.equal(usableRealityKey("", ""), false);
+  assert.equal(usableRealityKey(REALITY_KEY.slice(0, 42), ""), false);
+  assert.equal(usableRealityKey(`${REALITY_KEY}A`, ""), false);
+  assert.equal(usableRealityKey(REALITY_KEY.replace("-", "+"), ""), false);
+  assert.equal(usableRealityKey(REALITY_KEY, "abc"), false);
+  assert.equal(usableRealityKey(REALITY_KEY, "0123456789abcdef01"), false);
+});
+
+test("one entry with an empty REALITY key leaves the rest of a subscription", () => {
+  resetLastDns();
+  const servers = parseSubscription(
+    [realityLink(REALITY_KEY), realityLink("", "0123abcd", "Placeholder"), realityLink(REALITY_KEY, "", "Third")].join("\n"),
+  );
+  assert.deepEqual(servers.map((server) => server.tag), ["Server", "Third"]);
 });

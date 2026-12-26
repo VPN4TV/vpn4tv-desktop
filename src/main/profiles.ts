@@ -47,6 +47,7 @@ import {
   parsePastTunnelWay,
   pastTunnelFetch,
 } from "./vpn4tv/pastTunnel";
+import { startSkippingRefused } from "./vpn4tv/outboundSkip";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
@@ -792,12 +793,21 @@ async function startServiceNow(
     const way = await newPastTunnelWay().catch(() => null);
     let wayApplied = false;
     pastTunnelPreference.set(null);
+    // VPN4TV: one server the core cannot set up used to end the whole start
+    // (outboundSkip.ts): the start goes on without it.
+    const startWithoutRefused = (configContent: string): Promise<void> =>
+      startSkippingRefused(
+        configContent,
+        (content) => service.startService({ configContent: content, options }).then(() => undefined),
+        errorMessage,
+        (tag, reason) => console.warn(`vpn4tv: the core refused server '${tag}', starting without it: ${reason}`),
+      );
     const handOver = async (configContent: string): Promise<void> => {
       const withWay = way === null ? null : applyPastTunnel(configContent, way);
       wayApplied = false;
       if (withWay !== null && withWay.applied) {
         try {
-          await service.startService({ configContent: withWay.content, options });
+          await startWithoutRefused(withWay.content);
           wayApplied = true;
           return;
         } catch (error) {
@@ -809,7 +819,7 @@ async function startServiceNow(
           );
         }
       }
-      await service.startService({ configContent, options });
+      await startWithoutRefused(configContent);
     };
     const daemonWasUp = daemonState.connection.phase === "connected";
     const startedAt = Date.now();

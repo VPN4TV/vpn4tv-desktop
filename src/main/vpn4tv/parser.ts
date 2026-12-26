@@ -81,7 +81,41 @@ export function resetLastDns(): void {
 // Transports sing-box handles natively; anything else goes through xray.
 const SINGBOX_TRANSPORTS = new Set(["tcp", "raw", "ws", "websocket", "grpc", "http", "h2", "httpupgrade", "quic"]);
 
+const BASE64_URL = /^[A-Za-z0-9_-]{43}$/;
+const SHORT_ID = /^([0-9a-fA-F]{2}){0,8}$/;
+
+/**
+ * A REALITY key the core and Xray take: the public key is 32 bytes in URL-safe
+ * base64 without padding (43 characters), the short id is hex of at most 8
+ * bytes. The core refuses anything else when it sets the server up, and a
+ * start is all or nothing: one such server left a whole key dead ("initialize
+ * outbound[3]: invalid public_key", Android report 3UAWQN, 2026-12-25: another
+ * provider's placeholder entry with an empty key). As ProxyParser.usableRealityKey.
+ */
+export function usableRealityKey(publicKey: string, shortId: string): boolean {
+  return BASE64_URL.test(publicKey) && SHORT_ID.test(shortId);
+}
+
+/** Whether the server's REALITY settings, its own or its Xray bridge's, are ones a start survives. */
+export function usableReality(proxy: ProxyConfig): boolean {
+  const own = obj(obj(proxy.outbound, "tls"), "reality");
+  const stream = obj(proxy.xrayOutbound, "streamSettings");
+  const bridged = str(stream, "security") === "reality" ? obj(stream, "realitySettings") : null;
+  const usable =
+    (own === null || !bool(own, "enabled") || usableRealityKey(str(own, "public_key"), str(own, "short_id"))) &&
+    (bridged === null || usableRealityKey(str(bridged, "publicKey"), str(bridged, "shortId")));
+  if (!usable) {
+    console.warn(`vpn4tv: skipping '${proxy.tag}': its REALITY key or short id is not one the core takes`);
+  }
+  return usable;
+}
+
 export function parseLine(line: string): ProxyConfig | null {
+  const proxy = parseAnyLine(line);
+  return proxy !== null && usableReality(proxy) ? proxy : null;
+}
+
+function parseAnyLine(line: string): ProxyConfig | null {
   const value = line.trim();
   if (value.length === 0 || value.startsWith("#") || value.startsWith("//")) {
     return null;
@@ -170,6 +204,10 @@ export function decodeVpn4tvLink(content: string): string | null {
 }
 
 export function parseSubscription(content: string): ProxyConfig[] {
+  return parseWholeSubscription(content).filter(usableReality);
+}
+
+function parseWholeSubscription(content: string): ProxyConfig[] {
   // Our own link carries the real payload; everything below works on that.
   const source = decodeVpn4tvLink(content) ?? content;
   const trimmed = source.trim();
