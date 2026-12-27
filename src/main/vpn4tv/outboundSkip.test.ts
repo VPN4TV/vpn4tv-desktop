@@ -272,3 +272,44 @@ test("a server named as one of our own outbounds gets another name", () => {
   assert.deepEqual(tags(generated), ["auto", "select", "auto_2", "select_2", "direct_2", "Good", "direct"]);
   assert.deepEqual(outbounds(generated)[0].outbounds, ["auto_2", "select_2", "direct_2", "Good"]);
 });
+
+test("a ready config is not cut down to the direct way out", () => {
+  // sing-box's own example: the server first, then direct, no route.final.
+  // Without the server the core makes "direct" the default, and "Connected"
+  // would mean everything past the VPN.
+  const server = (tag: string) => ({ type: "vless", tag, server: "192.0.2.1" });
+  const direct = { type: "direct", tag: "direct" };
+  const selector = (tag: string, ...members: string[]) => ({ type: "selector", tag, outbounds: members });
+  const ready = (final: string | null, ...entries: unknown[]) =>
+    JSON.stringify({ outbounds: entries, route: final === null ? {} : { final } });
+  assert.equal(withoutOutbound(ready(null, server("proxy"), direct), 0), null);
+  assert.equal(withoutOutbound(ready(null, server("proxy"), direct, server("spare")), 0), null);
+  assert.equal(withoutOutbound(ready("proxy", server("proxy"), direct), 0), null);
+  assert.equal(
+    withoutOutbound(ready("select", selector("select", "proxy", "direct"), server("proxy"), direct), 1),
+    null,
+    "direct inside the group",
+  );
+  assert.equal(
+    withoutOutbound(
+      ready("select", selector("select", "A", "B"), selector("sites", "select", "direct"), server("A"), server("B"), direct),
+      2,
+    ),
+    null,
+    "direct inside another group",
+  );
+  assert.equal(withoutOutbound(ready("nowhere", selector("select", "A", "B"), server("A"), server("B")), 1), null);
+
+  // A group of servers alone as the way out goes on without one of them, and keeps the last.
+  const first = withoutOutbound(ready(null, selector("proxy", "A", "B"), server("A"), server("B"), direct), 1);
+  assert.deepEqual(tags(first!.config), ["proxy", "B", "direct"]);
+  assert.equal(withoutOutbound(first!.config, 1), null);
+});
+
+test("a server without a name is named after its address", () => {
+  const generated = generateConfig(proxies(ss(""), ss(" "), ss("Good")));
+  const members = outbounds(generated)[0].outbounds as string[];
+  assert.equal(new Set(members).size, 3);
+  assert.ok(members.every((member) => member.trim().length > 0) && members.includes("Good"));
+  assert.ok(members.every((member) => tags(generated).includes(member)));
+});

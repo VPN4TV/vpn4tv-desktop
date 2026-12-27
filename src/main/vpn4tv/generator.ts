@@ -299,7 +299,10 @@ export function carriesNoUdp(outbound: Json): boolean {
 function dedupeTags(proxies: ProxyConfig[]): void {
   const seen = new Set<string>(["auto", "select", "direct"]);
   for (const proxy of proxies) {
-    const original = str(proxy.outbound, "tag", proxy.tag);
+    // A link that ends in "#", a vmess "ps" of "": the core gives such a server
+    // its number for a tag, and the groups that name it "" ended the start.
+    const named = str(proxy.outbound, "tag", proxy.tag);
+    const original = named.trim().length > 0 ? named : proxy.server.trim() || "server";
     let tag = original;
     if (seen.has(tag)) {
       let index = 2;
@@ -307,8 +310,8 @@ function dedupeTags(proxies: ProxyConfig[]): void {
         index += 1;
       }
       tag = `${original}_${index}`;
-      proxy.outbound.tag = tag;
     }
+    proxy.outbound.tag = tag;
     seen.add(tag);
   }
 }

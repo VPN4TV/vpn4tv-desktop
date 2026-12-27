@@ -80,14 +80,48 @@ function remove(root: Json, tags: ReadonlySet<string>): string | null {
 }
 
 /**
+ * Whether all that is not sent elsewhere by a rule goes through servers,
+ * whichever of them is taken out: the default way out (route.final, else the
+ * first outbound, as in the core) is a group, and no group has "direct" or
+ * "block" in it. The generator's configs are all of this kind. A ready config
+ * of another provider need not be: in [server, direct] without a group the
+ * core makes "direct" the default once the server is gone, and the app would
+ * say "Connected" while everything goes past the VPN with the real address.
+ * Such a start ends with the core's error.
+ */
+function leadsThroughServers(root: Json): boolean {
+  const outbounds = Array.isArray(root.outbounds)
+    ? root.outbounds.map((entry) => asObject(entry)).filter((entry): entry is Json => entry !== null)
+    : [];
+  const final = str(asObject(root.route), "final");
+  const way = final.length === 0 ? outbounds[0] : outbounds.find((entry) => str(entry, "tag") === final);
+  if (way === undefined || !GROUPS.has(str(way, "type"))) {
+    return false;
+  }
+  const notServers = new Set(
+    outbounds
+      .filter((entry) => NOT_SERVERS.has(str(entry, "type")) && !GROUPS.has(str(entry, "type")))
+      .map((entry) => str(entry, "tag")),
+  );
+  return outbounds
+    .filter((entry) => GROUPS.has(str(entry, "type")))
+    .every((group) =>
+      (Array.isArray(group.outbounds) ? (group.outbounds as unknown[]) : []).every(
+        (member) => typeof member !== "string" || !notServers.has(member),
+      ),
+    );
+}
+
+/**
  * The config without its outbound number `index`; null when that is no way
- * out: no such outbound, not a server (a group, direct), or the last server of
- * a group, since a start with nothing to go through is no start.
+ * out: no such outbound, not a server (a group, direct), the last server of a
+ * group, since a start with nothing to go through is no start, or a config
+ * where what is left could lead past the VPN (leadsThroughServers).
  */
 export function withoutOutbound(config: string, index: number): { config: string; tag: string } | null {
   const root = parseJsonObject(config);
   const outbounds = root === null ? null : root.outbounds;
-  if (root === null || !Array.isArray(outbounds)) {
+  if (root === null || !Array.isArray(outbounds) || !leadsThroughServers(root)) {
     return null;
   }
   const failed = asObject(outbounds[index]);
