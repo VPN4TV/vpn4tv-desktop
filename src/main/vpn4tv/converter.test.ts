@@ -556,3 +556,40 @@ test("one entry with an empty REALITY key leaves the rest of a subscription", ()
   );
   assert.deepEqual(servers.map((server) => server.tag), ["Server", "Third"]);
 });
+
+const xrayConfig = (network: "xhttp" | "tcp", keys: Record<string, string>, tag = "Server") => ({
+  tag,
+  protocol: "vless",
+  settings: {
+    vnext: [
+      { address: "192.0.2.10", port: 443, users: [{ id: "11111111-2222-3333-4444-555555555555", encryption: "none" }] },
+    ],
+  },
+  streamSettings: {
+    network,
+    security: "reality",
+    realitySettings: { serverName: "example.com", fingerprint: "chrome", shortId: "ab12", ...keys },
+    ...(network === "xhttp" ? { xhttpSettings: { path: "/" } } : {}),
+  },
+});
+
+test("Xray's newer name for the REALITY key, «password», is read as Xray reads it", () => {
+  // The filter knew "publicKey" only and dropped working servers of other providers' Xray configs (Android 5.8.6).
+  resetLastDns();
+  const parse = (...outbounds: unknown[]) => parseSubscription(JSON.stringify({ outbounds }));
+  const other = `A${REALITY_KEY.slice(1)}`;
+
+  const [bridged] = parse(xrayConfig("xhttp", { password: REALITY_KEY }));
+  assert.equal(bridged?.tag, "Server");
+  assert.ok(bridged.xrayOutbound, "an xhttp server goes to the Xray bridge as it was written");
+
+  const key = (servers: ReturnType<typeof parse>): unknown =>
+    (servers[0]?.outbound as { tls?: { reality?: { public_key?: string } } })?.tls?.reality?.public_key;
+  assert.equal(key(parse(xrayConfig("tcp", { password: REALITY_KEY }))), REALITY_KEY);
+  assert.equal(key(parse(xrayConfig("tcp", { publicKey: REALITY_KEY }))), REALITY_KEY);
+  assert.equal(key(parse(xrayConfig("tcp", { publicKey: other, password: REALITY_KEY }))), REALITY_KEY, "password wins, as in Xray");
+  assert.equal(key(parse(xrayConfig("tcp", { publicKey: REALITY_KEY, password: "" }))), REALITY_KEY);
+
+  // Still dropped: neither name has a key, or the one that wins is no key.
+  assert.deepEqual(parse(xrayConfig("xhttp", {}, "None"), xrayConfig("xhttp", { publicKey: REALITY_KEY, password: "short" }, "Bad")), []);
+});

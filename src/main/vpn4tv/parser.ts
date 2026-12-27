@@ -96,6 +96,15 @@ export function usableRealityKey(publicKey: string, shortId: string): boolean {
   return BASE64_URL.test(publicKey) && SHORT_ID.test(shortId);
 }
 
+/**
+ * The server's public key in Xray's REALITY settings. "password" is Xray's
+ * newer name for it and wins over "publicKey", as in Xray itself
+ * (REALITYConfig.Build): other providers' configs carry either.
+ */
+export function xrayRealityPublicKey(settings: Json | null | undefined): string {
+  return str(settings, "password") || str(settings, "publicKey");
+}
+
 /** Whether the server's REALITY settings, its own or its Xray bridge's, are ones a start survives. */
 export function usableReality(proxy: ProxyConfig): boolean {
   const own = obj(obj(proxy.outbound, "tls"), "reality");
@@ -103,7 +112,7 @@ export function usableReality(proxy: ProxyConfig): boolean {
   const bridged = str(stream, "security") === "reality" ? obj(stream, "realitySettings") : null;
   const usable =
     (own === null || !bool(own, "enabled") || usableRealityKey(str(own, "public_key"), str(own, "short_id"))) &&
-    (bridged === null || usableRealityKey(str(bridged, "publicKey"), str(bridged, "shortId")));
+    (bridged === null || usableRealityKey(xrayRealityPublicKey(bridged), str(bridged, "shortId")));
   if (!usable) {
     console.warn(`vpn4tv: skipping '${proxy.tag}': its REALITY key or short id is not one the core takes`);
   }
@@ -1049,7 +1058,7 @@ function putXrayTls(target: Json, stream: Json): void {
       target.tls = {
         enabled: true,
         server_name: str(settings, "serverName"),
-        reality: { enabled: true, public_key: str(settings, "publicKey"), short_id: str(settings, "shortId") },
+        reality: { enabled: true, public_key: xrayRealityPublicKey(settings), short_id: str(settings, "shortId") },
         utls: { enabled: true, fingerprint: str(settings, "fingerprint", "chrome") },
       };
       break;
