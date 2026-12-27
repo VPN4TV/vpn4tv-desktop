@@ -227,3 +227,48 @@ test("the only server, another error and too many refusals are told as they came
   const few = await generateSkippingRefused(proxies(...bad(MAX_SKIPPED), ss("Good")), generate, refusingBogus, words, none);
   assert.deepEqual(outbounds(few).find((outbound) => outbound.tag === "auto")?.outbounds, ["Good"]);
 });
+
+test("a refusal at the reading stage names the server too", async () => {
+  // The words of the core itself (fddd06dea), taken from a running client on 2026-12-27.
+  const transport = "decode config: outbounds[3].transport: unknown transport type: xhttp";
+  assert.equal(failedOutboundIndex(transport), 3);
+  assert.equal(refusalReason(transport), "transport: unknown transport type: xhttp");
+  assert.equal(failedOutboundIndex("decode config: outbounds[12]: unknown outbound type: nosuchtype"), 12);
+  assert.equal(refusalReason("decode config: outbounds[12]: unknown outbound type: nosuchtype"), "unknown outbound type: nosuchtype");
+  const port = "decode config: outbounds[3].server_port: json: cannot unmarshal number 70000 into Go struct field VLESSOutboundOptions.ServerOptions.server_port of type uint16";
+  assert.equal(failedOutboundIndex(port), 3);
+  assert.ok(refusalReason(port).startsWith("server_port: json: cannot unmarshal number 70000"));
+  assert.equal(failedOutboundIndex("decode config: duplicate outbound/endpoint tag: auto"), null);
+  assert.equal(failedOutboundIndex("decode config: inbounds[0].address: bad"), null);
+
+  const tried: string[][] = [];
+  await startSkippingRefused(
+    config(["A", "B"]),
+    async (content) => {
+      tried.push(tags(content));
+      if (tags(content).includes("B")) throw new Error(`decode config: outbounds[${tags(content).indexOf("B")}].obfs: unknown obfs type: none`);
+    },
+    words,
+    () => {},
+  );
+  assert.deepEqual(tried.at(-1), ["auto", "select", "A", "direct"]);
+});
+
+test("a stop asked for between the tries ends them", async () => {
+  let tries = 0;
+  const refuse = async (): Promise<void> => {
+    tries++;
+    throw new Error("initialize outbound[2]: invalid public_key");
+  };
+  await assert.rejects(
+    startSkippingRefused(config(["A", "B", "C"]), refuse, words, () => assert.fail("no try after the stop"), () => false),
+    /invalid public_key/,
+  );
+  assert.equal(tries, 1);
+});
+
+test("a server named as one of our own outbounds gets another name", () => {
+  const generated = generateConfig(proxies(ss("auto"), ss("select"), ss("direct"), ss("Good")));
+  assert.deepEqual(tags(generated), ["auto", "select", "auto_2", "select_2", "direct_2", "Good", "direct"]);
+  assert.deepEqual(outbounds(generated)[0].outbounds, ["auto_2", "select_2", "direct_2", "Good"]);
+});

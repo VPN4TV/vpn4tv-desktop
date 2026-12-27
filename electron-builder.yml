@@ -22,12 +22,23 @@ directories:
 files:
   - out/**
   - "!**/*.map"
+# VPN4TV: the interface's languages. The app takes the system's language from the
+# locales packed here, so a language missing in this list never comes up by
+# itself. macOS names the same folders with an underscore.
 electronLanguages:
   - en-US
   - zh-CN
+  - zh_CN
   - zh-TW
+  - zh_TW
   - fa
   - ru
+  - pt-BR
+  - pt_BR
+  - pt-PT
+  - pt_PT
+  - uk
+  - ar
 extraResources:
   - from: resources/trayTemplate.png
     to: trayTemplate.png

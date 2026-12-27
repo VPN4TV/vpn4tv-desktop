@@ -109,7 +109,8 @@ export function xrayRealityPublicKey(settings: Json | null | undefined): string 
 export function usableReality(proxy: ProxyConfig): boolean {
   const own = obj(obj(proxy.outbound, "tls"), "reality");
   const stream = obj(proxy.xrayOutbound, "streamSettings");
-  const bridged = str(stream, "security") === "reality" ? obj(stream, "realitySettings") : null;
+  // Xray lowers the case of "security", and refuses REALITY without settings.
+  const bridged = str(stream, "security").toLowerCase() === "reality" ? (obj(stream, "realitySettings") ?? {}) : null;
   const usable =
     (own === null || !bool(own, "enabled") || usableRealityKey(str(own, "public_key"), str(own, "short_id"))) &&
     (bridged === null || usableRealityKey(xrayRealityPublicKey(bridged), str(bridged, "shortId")));
@@ -120,8 +121,27 @@ export function usableReality(proxy: ProxyConfig): boolean {
 }
 
 export function parseLine(line: string): ProxyConfig | null {
-  const proxy = parseAnyLine(line);
+  let proxy: ProxyConfig | null;
+  try {
+    proxy = parseAnyLine(line);
+  } catch (error) {
+    // One link that cannot be read is one server less, not the whole key (as on Android).
+    console.warn(`vpn4tv: skipping a link that cannot be read: ${error instanceof Error ? error.name : "error"}`);
+    return null;
+  }
   return proxy !== null && usableReality(proxy) ? proxy : null;
+}
+
+/**
+ * decodeURIComponent that leaves a text with a stray "%" as it is written: it
+ * throws on "50% off" in a server's name, and that ended the whole key.
+ */
+function percentDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function parseAnyLine(line: string): ProxyConfig | null {
@@ -455,7 +475,7 @@ function parseOutlineDynamicKey(value: string): ProxyConfig | null {
   if (host === "") {
     return null;
   }
-  const tag = decodeURIComponent(value.split("#")[1] ?? "") || host;
+  const tag = percentDecode(value.split("#")[1] ?? "") || host;
   return {
     tag,
     type: "shadowsocks",
@@ -476,8 +496,8 @@ function parseNaive(uri: string): ProxyConfig | null {
   if (separator < 0) {
     return null;
   }
-  const username = decodeURIComponent(parsed.userInfoEncoded.slice(0, separator));
-  const password = decodeURIComponent(parsed.userInfoEncoded.slice(separator + 1));
+  const username = percentDecode(parsed.userInfoEncoded.slice(0, separator));
+  const password = percentDecode(parsed.userInfoEncoded.slice(separator + 1));
   if (username.length === 0 || password.length === 0) {
     return null;
   }
@@ -504,7 +524,7 @@ function parseNaive(uri: string): ProxyConfig | null {
 function parseShadowsocks(uri: string): ProxyConfig | null {
   const withoutScheme = uri.slice("ss://".length);
   const hash = withoutScheme.lastIndexOf("#");
-  const name = hash >= 0 ? decodeURIComponent(withoutScheme.slice(hash + 1)) : "";
+  const name = hash >= 0 ? percentDecode(withoutScheme.slice(hash + 1)) : "";
   const mainPart = hash >= 0 ? withoutScheme.slice(0, hash) : withoutScheme;
 
   let method = "";
@@ -521,8 +541,8 @@ function parseShadowsocks(uri: string): ProxyConfig | null {
     if (questionMark >= 0) {
       for (const pair of serverPart.slice(questionMark + 1).split("&")) {
         const equals = pair.indexOf("=");
-        const key = decodeURIComponent(equals < 0 ? pair : pair.slice(0, equals));
-        ssParams[key] = equals < 0 ? "" : decodeURIComponent(pair.slice(equals + 1));
+        const key = percentDecode(equals < 0 ? pair : pair.slice(0, equals));
+        ssParams[key] = equals < 0 ? "" : percentDecode(pair.slice(equals + 1));
       }
       serverPart = serverPart.slice(0, questionMark);
     }

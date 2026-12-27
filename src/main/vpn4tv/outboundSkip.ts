@@ -20,20 +20,25 @@ import { type Json, asObject, parseJsonObject, str } from "./support";
 /** No more servers than this are left out of one start: beyond it the key itself is wrong, and the error is shown. */
 export const MAX_SKIPPED = 8;
 
-const INDEX = /initialize outbound\[(\d+)\]/;
+// The core's words (taken from the core itself): "initialize outbound[3]:
+// invalid public_key" when it sets a server up, "decode config:
+// outbounds[3].transport: unknown transport type: xhttp" when it reads the
+// config. The number is the outbound's place in the config it was given.
+const REFUSAL = /(?:initialize outbound|\boutbounds)\[(\d+)\](?:\.([^\s:]+))?(?:: ([\s\S]*))?/;
 const GROUPS = new Set(["selector", "urltest"]);
 const NOT_SERVERS = new Set(["selector", "urltest", "direct", "block", "dns"]);
 
-/** Which outbound of the config the core could not set up, by its error; null for any other error. */
+/** Which outbound of the config the core refused, by its error; null for any other error. */
 export function failedOutboundIndex(message: string): number | null {
-  const match = INDEX.exec(message);
+  const match = REFUSAL.exec(message);
   return match === null ? null : Number(match[1]);
 }
 
-/** The core's own words after "initialize outbound[N]: ", for a log line. */
+/** The core's own words about that outbound, for a log line. */
 export function refusalReason(message: string): string {
-  const at = message.indexOf("]: ");
-  return (at < 0 ? message : message.slice(at + 3)).slice(0, 160);
+  const match = REFUSAL.exec(message);
+  const words = match?.[3] === undefined ? message : match[2] === undefined ? match[3] : `${match[2]}: ${match[3]}`;
+  return words.slice(0, 160);
 }
 
 function remove(root: Json, tags: ReadonlySet<string>): string | null {
@@ -97,13 +102,15 @@ export function withoutOutbound(config: string, index: number): { config: string
 /**
  * Hand `config` to `start`; when the core refuses one server, once more
  * without it, and so on up to MAX_SKIPPED. Any other error, or one that
- * leaves no way out, is thrown as it came. `onSkip` hears each server left out.
+ * leaves no way out, is thrown as it came. `onSkip` hears each server left out;
+ * `wanted` turning false (a stop was asked for) ends the tries.
  */
 export async function startSkippingRefused(
   config: string,
   start: (content: string) => Promise<void>,
   errorText: (error: unknown) => string,
   onSkip: (tag: string, reason: string) => void,
+  wanted: () => boolean = () => true,
 ): Promise<void> {
   let attempt = config;
   for (let skipped = 0; ; skipped++) {
@@ -113,7 +120,8 @@ export async function startSkippingRefused(
     } catch (error) {
       const message = errorText(error);
       const index = failedOutboundIndex(message);
-      const next = index === null || skipped >= MAX_SKIPPED ? null : withoutOutbound(attempt, index);
+      const next =
+        index === null || skipped >= MAX_SKIPPED || !wanted() ? null : withoutOutbound(attempt, index);
       if (next === null) {
         throw error;
       }

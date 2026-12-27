@@ -84,6 +84,7 @@ export async function convertCheckedSubscription(
   stored: string | undefined,
   check: (config: string) => Promise<void>,
   errorText: (error: unknown) => string,
+  onSkip: (tag: string, reason: string) => void = () => {},
 ): Promise<string> {
   const proxies = parseSubscription(content);
   if (proxies.length === 0) {
@@ -95,7 +96,10 @@ export async function convertCheckedSubscription(
     (servers) => generateConfig(servers, options),
     check,
     errorText,
-    (proxy, reason) => console.warn(`vpn4tv: skipping '${proxy.tag}': the core refused it: ${reason}`),
+    (proxy, reason) => {
+      console.warn(`vpn4tv: skipping '${proxy.tag}': the core refused it: ${reason}`);
+      onSkip(proxy.tag, reason);
+    },
   );
 }
 

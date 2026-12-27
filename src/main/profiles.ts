@@ -276,6 +276,10 @@ async function readLimitedResponse(
   return Buffer.concat(chunks, totalLength).toString("utf-8");
 }
 
+// VPN4TV: the servers the core refused when a key was last read, with its words
+// (vpn4tv/outboundSkip.ts); the next start writes them to the service log.
+const leftOutOfKey = new Map<string, ReadonlyMap<string, string>>();
+
 async function fetchRemoteContent(remoteUrl: string, profileId?: string): Promise<string> {
   return (await fetchRemoteProfile(remoteUrl, profileId)).content;
 }
@@ -398,10 +402,18 @@ async function fetchRemoteProfile(
   const subscription = await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES);
   // Checked by the core, and without the server it refuses, if there is one:
   // it used to fail the whole key (vpn4tv/outboundSkip.ts).
-  const content = await convertCheckedSubscription(subscription, stored, checkConfig, errorMessage);
+  const leftOut = new Map<string, string>();
+  const content = await convertCheckedSubscription(subscription, stored, checkConfig, errorMessage, (tag, reason) =>
+    leftOut.set(tag, reason),
+  );
+  if (profileId !== undefined) {
+    leftOutOfKey.set(profileId, leftOut);
+  }
   // Which servers these are whatever their order: a refresh that only reorders
   // them does not restart a running service (vpn4tv/serversOrder.ts).
-  const servers = subscriptionServersMark(subscription);
+  // The servers the core refused count too: once a newer core takes one, that is a change.
+  const servers =
+    subscriptionServersMark(subscription) + (leftOut.size === 0 ? "" : ` left out: ${[...leftOut.keys()].join(", ")}`);
   // VPN4TV: what our server says about "Russia direct" for this subscription
   // (x-vpn4tv-ru-direct, x-vpn4tv-ru-vpn), from a successful response only.
   const routingChanged = profileId !== undefined && rememberRuDirect(profileId, response.headers);
@@ -796,13 +808,20 @@ async function startServiceNow(
     let wayApplied = false;
     pastTunnelPreference.set(null);
     // VPN4TV: one server the core cannot set up used to end the whole start
-    // (outboundSkip.ts): the start goes on without it.
+    // (outboundSkip.ts): the start goes on without it, and the Logs screen and
+    // a report to support name it, with those left out when the key was read.
+    const refused = new Map(profileId === undefined ? undefined : leftOutOfKey.get(profileId));
+    const startedAt = Date.now();
     const startWithoutRefused = (configContent: string): Promise<void> =>
       startSkippingRefused(
         configContent,
         (content) => service.startService({ configContent: content, options }).then(() => undefined),
         errorMessage,
-        (tag, reason) => console.warn(`vpn4tv: the core refused server '${tag}', starting without it: ${reason}`),
+        (tag, reason) => {
+          console.warn(`vpn4tv: the core refused server '${tag}', starting without it: ${reason}`);
+          refused.set(tag, reason);
+        },
+        () => daemonState.stopRequestedAt < startedAt,
       );
     const handOver = async (configContent: string): Promise<void> => {
       const withWay = way === null ? null : applyPastTunnel(configContent, way);
@@ -824,7 +843,6 @@ async function startServiceNow(
       await startWithoutRefused(configContent);
     };
     const daemonWasUp = daemonState.connection.phase === "connected";
-    const startedAt = Date.now();
     russiaDirect.armForStart(prepared);
     let ran = prepared;
     try {
@@ -871,6 +889,9 @@ async function startServiceNow(
     console.info(`vpn4tv: way past the tunnel for the key servers: ${wayApplied ? "on" : "none"}`);
     logRussiaDirect(ran);
     writeOutlineKeyLines(outlineOutcomes, false, false);
+    for (const [tag, reason] of refused) {
+      writeServiceLogLine({ warn: true, message: `server left out, the core refused it: ${tag}: ${reason}` });
+    }
     russiaDirect.recordApplied(russiaDirectLabel(wanted.offReason), ran);
     russiaDirect.onRunning(ran);
     if (russiaDirect.claimDnsCheck(ran)) {
@@ -1151,6 +1172,11 @@ function watchServiceForRussiaDirect(): void {
           russiaDirect.onDaemonLost();
         }
       }
+      return;
+    }
+    if (status === ServiceStatus_Type.FATAL && serviceStartRunning) {
+      // One try of a start under way failed: the next may follow at once, and
+      // the start itself takes the crash guard off when none is left.
       return;
     }
     if (status === ServiceStatus_Type.IDLE || status === ServiceStatus_Type.FATAL) {

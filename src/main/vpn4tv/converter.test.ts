@@ -593,3 +593,28 @@ test("Xray's newer name for the REALITY key, «password», is read as Xray reads
   // Still dropped: neither name has a key, or the one that wins is no key.
   assert.deepEqual(parse(xrayConfig("xhttp", {}, "None"), xrayConfig("xhttp", { publicKey: REALITY_KEY, password: "short" }, "Bad")), []);
 });
+
+test("an xhttp entry with REALITY and no settings for it is dropped, however the word is written", () => {
+  resetLastDns();
+  const without = xrayConfig("xhttp", { publicKey: REALITY_KEY }, "Without");
+  delete (without.streamSettings as { realitySettings?: unknown }).realitySettings;
+  const shouted = xrayConfig("xhttp", { publicKey: "" }, "Shouted");
+  shouted.streamSettings.security = "Reality";
+  const good = xrayConfig("xhttp", { publicKey: REALITY_KEY }, "Good");
+  assert.deepEqual(parseSubscription(JSON.stringify({ outbounds: [without, shouted, good] })).map((s) => s.tag), ["Good"]);
+});
+
+test("a stray percent sign in a link costs no key and no server", () => {
+  resetLastDns();
+  const user = Buffer.from("aes-128-gcm:password").toString("base64");
+  const servers = parseSubscription(
+    [
+      realityLink(REALITY_KEY),
+      `ss://${user}@192.0.2.1:8388#50% off`,
+      "ssconf://example.com/key#100%",
+      "naive+https://user:p%zz+@example.com:443#Naive",
+    ].join("\n"),
+  );
+  assert.deepEqual(servers.map((server) => server.tag), ["Server", "50% off", "100%", "Naive"]);
+  assert.equal(servers[3].outbound.password, "p%zz+");
+});

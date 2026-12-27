@@ -295,9 +295,9 @@ export function carriesNoUdp(outbound: Json): boolean {
   return !NOT_PROXIES.has(str(outbound, "type")) && !carriesUdp(outbound);
 }
 
-/** sing-box requires unique outbound tags. */
+/** sing-box requires unique outbound tags; "auto", "select" and "direct" are our own outbounds (buildOutbounds). */
 function dedupeTags(proxies: ProxyConfig[]): void {
-  const seen = new Set<string>();
+  const seen = new Set<string>(["auto", "select", "direct"]);
   for (const proxy of proxies) {
     const original = str(proxy.outbound, "tag", proxy.tag);
     let tag = original;
