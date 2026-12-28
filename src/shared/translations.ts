@@ -555,6 +555,16 @@ export const DESKTOP_TRANSLATIONS = {
     "uk": "Оновити",
     "ar": "ترقية",
   },
+  "Couldn't download the key. Check the internet connection and try again.": {
+    "zh-Hans": "无法下载密钥。请检查网络连接后重试。",
+    "zh-Hant": "無法下載金鑰。請檢查網路連線後再試一次。",
+    "fa": "کلید دانلود نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.",
+    "ru": "Не удалось загрузить ключ. Проверьте интернет и попробуйте ещё раз.",
+    "pt-BR": "Não foi possível baixar a chave. Verifique a conexão com a internet e tente de novo.",
+    "pt-PT": "Não foi possível transferir a chave. Verifique a ligação à internet e tente de novo.",
+    "uk": "Не вдалося завантажити ключ. Перевірте інтернет і спробуйте ще раз.",
+    "ar": "تعذّر تنزيل المفتاح. تحقّق من اتصال الإنترنت وحاول مجددًا.",
+  },
   "Couldn't get the Outline key: the site that gives it out can't be reached from your network or answered with an error. Ask the key's provider for a regular key that starts with ss://.": {
     "zh-Hans": "无法获取 Outline 密钥：提供该密钥的网站在您的网络中无法访问，或返回了错误。请向密钥提供方索取以 ss:// 开头的普通密钥。",
     "zh-Hant": "無法取得 Outline 金鑰：提供該金鑰的網站在您的網路中無法存取，或回傳了錯誤。請向金鑰提供者索取以 ss:// 開頭的一般金鑰。",

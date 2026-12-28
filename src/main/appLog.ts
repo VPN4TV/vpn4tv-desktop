@@ -30,6 +30,46 @@ export function writeServiceLogLine(line: ServiceLogLine, startsRun = false): vo
   emitter.emit("line", line);
 }
 
+export interface KeyLine {
+  at: Date;
+  message: string;
+  /** How many times by now, the last one at [last]. */
+  times: number;
+  last: Date;
+}
+
+const MAXIMUM_KEY_LINES = 6;
+const keyDownloads: KeyLine[] = [];
+
+/**
+ * A key's download that did not go straight through (vpn4tv/keyDownload.ts),
+ * for the Logs screen, where there may be nothing else yet, and with its time
+ * for «Send to support», whatever starts come after it. The same words again,
+ * as from a computer that is offline for hours, are counted, not repeated,
+ * and shown once in the log of each start.
+ */
+export function writeKeyLine(message: string, came: boolean): void {
+  const now = new Date();
+  const known = keyDownloads.find((line) => line.message === message);
+  if (known !== undefined) {
+    known.times += 1;
+    known.last = now;
+  } else {
+    keyDownloads.push({ at: now, message, times: 1, last: now });
+    if (keyDownloads.length > MAXIMUM_KEY_LINES) {
+      keyDownloads.shift();
+    }
+  }
+  if (!lines.some((line) => line.message === message)) {
+    writeServiceLogLine({ warn: !came, message });
+  }
+}
+
+/** The last of them in this run of the app, oldest first. */
+export function keyLines(): readonly KeyLine[] {
+  return keyDownloads;
+}
+
 /** The daemon went away: its log, and the lines that went with it, are gone. */
 export function clearServiceLogLines(): void {
   lines = [];

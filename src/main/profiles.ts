@@ -38,7 +38,10 @@ import {
   russiaDirectLine,
 } from "./vpn4tv/russiaDirectRuntime";
 import { type GenerationAnswer, GenerationWatch, parseGeneration } from "./vpn4tv/generation";
-import { resilientGet } from "./vpn4tv/onboarding";
+import { wholeFetch } from "./vpn4tv/httpAnswer";
+import { anchorFetch } from "./vpn4tv/infra";
+import { KeyServerUnreachable, downloadKey } from "./vpn4tv/keyDownload";
+import { decodeProfileTitle, parseUpdateInterval, resilientGet } from "./vpn4tv/onboarding";
 import {
   type PastTunnelWay,
   applyPastTunnel,
@@ -48,6 +51,7 @@ import {
   pastTunnelFetch,
 } from "./vpn4tv/pastTunnel";
 import { startSkippingRefused } from "./vpn4tv/outboundSkip";
+import { type PlannedKey, RefreshPlan } from "./vpn4tv/refreshPlan";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import {
   allThroughVpnEnabled,
@@ -78,7 +82,7 @@ import type {
   ProfilesState,
 } from "../shared/ipc";
 import { writeApplicationCacheFile } from "./appCache";
-import { clearServiceLogLines, writeServiceLogLine } from "./appLog";
+import { clearServiceLogLines, writeKeyLine, writeServiceLogLine } from "./appLog";
 import { desktopService, managedService, startedService } from "./daemon";
 import { preferredLocale } from "./locale";
 import {
@@ -302,56 +306,53 @@ function wayPastTunnel(): PastTunnelWay | null {
 }
 
 /**
- * The key's download, as Android's HwidService.fetchSubscription: the app's
- * usual way (through the tunnel while it is up), and when that fails for any
- * reason but the server's own answer, once more past the tunnel. With
- * pastTunnelFirst the other way round: the download the key server itself
- * called for, most likely because the servers of the key in use are gone and
- * the tunnel with them.
+ * The key's download (vpn4tv/keyDownload.ts): the app's usual way, past the
+ * tunnel while there is one, and for a link of ours the mirror and its address.
  */
 async function fetchKey(
   requestUrl: URL,
   headers: Headers,
   pastTunnelFirst: boolean,
 ): Promise<Response> {
-  const past = async (): Promise<Response | null> => {
-    const way = wayPastTunnel();
-    if (way === null) {
-      return null;
-    }
-    try {
-      const response = await pastTunnelFetch(way, requestUrl.href, {
-        headers: Object.fromEntries(headers.entries()),
-        timeoutMs: REMOTE_REQUEST_TIMEOUT_MILLISECONDS,
-        maximumBytes: MAXIMUM_REMOTE_PROFILE_BYTES,
-      });
-      console.info(`vpn4tv: key: ${requestUrl.host} answered past the tunnel (${response.status})`);
-      return response;
-    } catch (error) {
-      console.warn(`vpn4tv: key: ${requestUrl.host} past the tunnel failed: ${errorMessage(error)}`);
-      return null;
-    }
-  };
-  if (pastTunnelFirst) {
-    const response = await past();
-    if (response !== null && response.status === 200) {
-      return response;
-    }
-  }
+  const request = (timeoutMs: number) => ({
+    headers: Object.fromEntries(headers.entries()),
+    timeoutMs,
+    maximumBytes: MAXIMUM_REMOTE_PROFILE_BYTES,
+  });
   try {
-    return await fetch(requestUrl, {
-      headers,
-      signal: AbortSignal.timeout(REMOTE_REQUEST_TIMEOUT_MILLISECONDS),
-    });
+    return await downloadKey(
+      requestUrl.href,
+      {
+        usual: (url, timeoutMs) => wholeFetch(url, request(timeoutMs)),
+        past: () => {
+          const way = wayPastTunnel();
+          return way === null ? null : (url, timeoutMs) => pastTunnelFetch(way, url, request(timeoutMs));
+        },
+        anchor: (url, timeoutMs) => anchorFetch(url, request(timeoutMs)),
+      },
+      { pastFirst: pastTunnelFirst, timeoutMs: REMOTE_REQUEST_TIMEOUT_MILLISECONDS, note: writeKeyLine },
+    );
   } catch (error) {
-    // The server's own error is an answer and comes back above: the way to it
-    // is fine, another way would hear the same.
-    const response = pastTunnelFirst ? null : await past();
-    if (response === null) {
+    if (!(error instanceof KeyServerUnreachable)) {
       throw error;
     }
-    return response;
+    // Shown as it is, under the pairing's code or in an error window.
+    const text = translateDesktop(
+      desktopLanguageFromLocale(preferredLocale()),
+      "Couldn't download the key. Check the internet connection and try again.",
+    );
+    throw new Error(`${text} (${error.message})`, { cause: error });
   }
+}
+
+/** What the download of a key brought. */
+interface FetchedKey {
+  content: string;
+  routingChanged: boolean;
+  servers: string;
+  /** The name and the refresh interval its server gives, if any. */
+  title?: string;
+  updateIntervalHours?: number;
 }
 
 // Mirrors libbox's HTTPClient (experimental/libbox/http.go): SetURL turns
@@ -362,7 +363,7 @@ async function fetchRemoteProfile(
   profileId?: string,
   stored?: string,
   pastTunnelFirst = false,
-): Promise<{ content: string; routingChanged: boolean; servers: string }> {
+): Promise<FetchedKey> {
   const requestUrl = new URL(remoteUrl);
   // VPN4TV: identify the install and the platform — the backend tailors the
   // returned subscription on x-device-os.
@@ -417,7 +418,13 @@ async function fetchRemoteProfile(
   // VPN4TV: what our server says about "Russia direct" for this subscription
   // (x-vpn4tv-ru-direct, x-vpn4tv-ru-vpn), from a successful response only.
   const routingChanged = profileId !== undefined && rememberRuDirect(profileId, response.headers);
-  return { content, routingChanged, servers };
+  return {
+    content,
+    routingChanged,
+    servers,
+    title: decodeProfileTitle(response.headers.get("profile-title")),
+    updateIntervalHours: parseUpdateInterval(response.headers.get("profile-update-interval")),
+  };
 }
 
 async function insertProfile(
@@ -1245,50 +1252,67 @@ function intervalOrDefault(profile: ProfileMetadata): number {
   return DEFAULT_UPDATE_INTERVAL_MINUTES;
 }
 
-function updateRemoteProfile(id: string, pastTunnelFirst = false): Promise<void> {
+/** [byItself]: the key's own hourly refresh, with a pause after a failed try (vpn4tv/refreshPlan.ts). */
+function updateRemoteProfile(id: string, pastTunnelFirst = false, byItself = false): Promise<void> {
   return runProfileOperation(id, async () => {
     const profile = findProfile(id);
-    if (profile.type !== "remote" || !profile.remoteUrl) {
-      throw new Error("not a remote profile");
+    if (byItself && !refreshPlan.isDue(planned(profile), Date.now())) {
+      // Another download of this key came or failed while this one waited for its turn.
+      return;
     }
-    const stored = await readIfExists(contentPath(profile.id));
-    const { content: remoteContent, routingChanged, servers } = await fetchRemoteProfile(
-      profile.remoteUrl,
-      profile.id,
-      stored ?? undefined,
-      pastTunnelFirst,
-    );
-    await checkConfig(remoteContent);
-    const record = await readIfExists(serversRecordPath(profile.id));
-    const step = refreshStep({
-      stored,
-      generated: remoteContent,
-      record,
-      servers,
-      running: runsOrStarts(profile.id),
-    });
-    if (step === "write") {
-      await atomicWriteFile(contentPath(profile.id), remoteContent);
-      await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
-      await reloadIfSelectedAndRunning(profile.id);
-    } else {
-      if (step === "keep-order") {
-        console.info("vpn4tv: key refresh: the same servers in another order, the running service keeps its own");
-      } else if (record !== serversRecord(remoteContent, servers)) {
-        // A profile from before this record existed, or stored by something
-        // else: the next refresh knows it.
-        await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
+    try {
+      await refreshRemoteProfile(profile, pastTunnelFirst);
+    } catch (error) {
+      if (byItself) {
+        refreshPlan.failed(id, Date.now());
       }
-      if (routingChanged) {
-        // VPN4TV: only what our server says about "Russia direct" changed.
-        await reloadIfSelectedAndRunning(profile.id);
-      }
+      throw error;
     }
-    settingsDatabase()
-      .prepare("UPDATE profiles SET last_updated = ? WHERE id = ?")
-      .run(Date.now(), profile.id);
-    notifyChanged();
+    refreshPlan.came(id);
   });
+}
+
+async function refreshRemoteProfile(profile: ProfileMetadata, pastTunnelFirst: boolean): Promise<void> {
+  if (profile.type !== "remote" || !profile.remoteUrl) {
+    throw new Error("not a remote profile");
+  }
+  const stored = await readIfExists(contentPath(profile.id));
+  const { content: remoteContent, routingChanged, servers } = await fetchRemoteProfile(
+    profile.remoteUrl,
+    profile.id,
+    stored ?? undefined,
+    pastTunnelFirst,
+  );
+  await checkConfig(remoteContent);
+  const record = await readIfExists(serversRecordPath(profile.id));
+  const step = refreshStep({
+    stored,
+    generated: remoteContent,
+    record,
+    servers,
+    running: runsOrStarts(profile.id),
+  });
+  if (step === "write") {
+    await atomicWriteFile(contentPath(profile.id), remoteContent);
+    await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
+    await reloadIfSelectedAndRunning(profile.id);
+  } else {
+    if (step === "keep-order") {
+      console.info("vpn4tv: key refresh: the same servers in another order, the running service keeps its own");
+    } else if (record !== serversRecord(remoteContent, servers)) {
+      // A profile from before this record existed, or stored by something
+      // else: the next refresh knows it.
+      await atomicWriteFile(serversRecordPath(profile.id), serversRecord(remoteContent, servers));
+    }
+    if (routingChanged) {
+      // VPN4TV: only what our server says about "Russia direct" changed.
+      await reloadIfSelectedAndRunning(profile.id);
+    }
+  }
+  settingsDatabase()
+    .prepare("UPDATE profiles SET last_updated = ? WHERE id = ?")
+    .run(Date.now(), profile.id);
+  notifyChanged();
 }
 
 export async function selectProfile(id: string): Promise<void> {
@@ -1334,24 +1358,29 @@ export async function startSelectedProfile(byUser = false): Promise<void> {
 }
 
 let updateTimer: NodeJS.Timeout | null = null;
+// VPN4TV: when each key refreshes itself, the pause after a failed try included.
+const refreshPlan = new RefreshPlan();
+
+function planned(profile: ProfileMetadata): PlannedKey {
+  return { id: profile.id, lastUpdated: profile.lastUpdated, intervalMinutes: intervalOrDefault(profile) };
+}
+
+function selfRefreshingProfiles(): ProfileMetadata[] {
+  return listProfiles().filter((profile) => profile.type === "remote" && profile.autoUpdate);
+}
 
 async function runDueProfileUpdates(): Promise<void> {
   const now = Date.now();
-  const dueProfiles = listProfiles().filter((profile) => {
-    if (profile.type !== "remote" || !profile.autoUpdate) {
-      return false;
-    }
-    const intervalMs = intervalOrDefault(profile) * 60 * 1000;
-    return profile.lastUpdated === undefined || profile.lastUpdated <= now - intervalMs;
-  });
   await Promise.all(
-    dueProfiles.map(async (profile) => {
-      try {
-        await updateRemoteProfile(profile.id);
-      } catch (error) {
-        console.error(`update profile ${profile.name}:`, error);
-      }
-    }),
+    selfRefreshingProfiles()
+      .filter((profile) => refreshPlan.isDue(planned(profile), now))
+      .map(async (profile) => {
+        try {
+          await updateRemoteProfile(profile.id, false, true);
+        } catch (error) {
+          console.error(`update profile ${profile.name}:`, error);
+        }
+      }),
   );
 }
 
@@ -1360,24 +1389,15 @@ function reconfigureAutoUpdate(): void {
     clearTimeout(updateTimer);
     updateTimer = null;
   }
-  const enabled = listProfiles().filter(
-    (profile) => profile.type === "remote" && profile.autoUpdate,
-  );
-  if (enabled.length === 0) {
+  const wait = refreshPlan.wait(selfRefreshingProfiles().map(planned), Date.now());
+  if (wait === null) {
     return;
   }
-  const intervalMs = Math.min(...enabled.map(intervalOrDefault)) * 60 * 1000;
-  const earliest = Math.max(
-    Date.now(),
-    Math.min(
-      ...enabled.map((profile) => (profile.lastUpdated ?? 0) + intervalMs),
-    ),
-  );
   updateTimer = setTimeout(() => {
     void runDueProfileUpdates().finally(() => {
       reconfigureAutoUpdate();
     });
-  }, earliest - Date.now());
+  }, wait);
 }
 
 const handlers: Record<
@@ -1460,6 +1480,7 @@ const handlers: Record<
         remoteContent = await fetchRemoteContent(patch.remoteUrl, id);
         await checkConfig(remoteContent);
         await atomicWriteFile(contentPath(id), remoteContent);
+        refreshPlan.came(id);
       }
       const store = settingsDatabase();
       store.transaction(() => {
@@ -1676,6 +1697,32 @@ export async function convertCheckedKeys(text: string): Promise<string> {
 export async function createProfile(init: ProfileCreate): Promise<ProfileMetadata> {
   const create = handlers.create as (init: ProfileCreate) => Promise<ProfileMetadata>;
   return await create(init);
+}
+
+/**
+ * VPN4TV: the key the bot sent, by its link. Downloaded once: the same answer
+ * gives its name and how often to refresh it. (Up to 1.0.2 it was downloaded
+ * for those first and then once more for the profile.)
+ */
+export async function createKeyProfile(
+  remoteUrl: string,
+  nameFor: (title: string | undefined) => string,
+): Promise<ProfileMetadata> {
+  const id = crypto.randomUUID();
+  const { content, title, updateIntervalHours } = await fetchRemoteProfile(remoteUrl, id);
+  await checkConfig(content);
+  return await insertProfile(
+    {
+      id,
+      name: uniqueName(nameFor(title)),
+      type: "remote",
+      remoteUrl,
+      autoUpdate: true,
+      autoUpdateIntervalMinutes: Math.max(60, (updateIntervalHours ?? 1) * 60),
+      lastUpdated: Date.now(),
+    },
+    content,
+  );
 }
 
 export function registerProfiles() {

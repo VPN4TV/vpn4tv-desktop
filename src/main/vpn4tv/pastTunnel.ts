@@ -23,19 +23,18 @@
 // restart) still has it for a service the daemon kept running; a way that no
 // longer holds fails at once and the request goes the usual way.
 import { randomBytes } from "node:crypto";
-import { type IncomingMessage, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { type Socket, createServer } from "node:net";
 import { connect as tlsConnect } from "node:tls";
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
+import { type WholeRequest, readAnswer } from "./httpAnswer";
 import { type Json, asObject, parseJsonObject, str } from "./support";
 
 export const PAST_TUNNEL_INBOUND = "past-tunnel-in";
 export const PAST_TUNNEL_OUTBOUND = "past-tunnel";
 const LOOPBACK = "127.0.0.1";
 const MAXIMUM_REDIRECTS = 5;
-const NO_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 export interface PastTunnelWay {
   port: number;
@@ -146,12 +145,6 @@ export function blamesPastTunnel(message: string): boolean {
   return message.includes(PAST_TUNNEL_INBOUND) || message.includes(PAST_TUNNEL_OUTBOUND);
 }
 
-export interface PastTunnelRequest {
-  headers?: Record<string, string>;
-  timeoutMs: number;
-  maximumBytes: number;
-}
-
 /**
  * GET url past the tunnel: a CONNECT to its host through the inbound, TLS over
  * that for https, redirects followed. The answer comes as fetch would give it,
@@ -161,7 +154,7 @@ export interface PastTunnelRequest {
 export async function pastTunnelFetch(
   way: PastTunnelWay,
   url: string,
-  request: PastTunnelRequest,
+  request: WholeRequest,
 ): Promise<Response> {
   const deadline = Date.now() + request.timeoutMs;
   let current = new URL(url);
@@ -258,61 +251,11 @@ function getOnce(
             finish(null, answer);
             socket.destroy();
           },
-          (error: Error) => finish(error),
+          (error: Error) => finish(new Error(`past the tunnel: ${error.message}`)),
         );
       });
       get.end();
     });
     connect.end();
-  });
-}
-
-function readAnswer(response: IncomingMessage, maximumBytes: number): Promise<Response> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    response.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > maximumBytes) {
-        response.destroy();
-        reject(new Error(`past the tunnel: response exceeds ${maximumBytes} bytes`));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    response.once("error", (error) => reject(new Error(`past the tunnel: ${error.message}`)));
-    response.once("end", () => {
-      try {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(response.headers)) {
-          for (const one of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
-            headers.append(name, one);
-          }
-        }
-        let body = Buffer.concat(chunks, total);
-        // No Accept-Encoding was sent; a server that compresses all the same is read too.
-        const encoding = (headers.get("content-encoding") ?? "").trim().toLowerCase();
-        if (encoding === "gzip" || encoding === "x-gzip") {
-          body = gunzipSync(body);
-        } else if (encoding === "br") {
-          body = brotliDecompressSync(body);
-        } else if (encoding === "deflate") {
-          body = inflateSync(body);
-        }
-        headers.delete("content-encoding");
-        headers.delete("content-length");
-        headers.delete("transfer-encoding");
-        const status = response.statusCode ?? 0;
-        resolve(
-          new Response(NO_BODY_STATUSES.has(status) ? null : new Uint8Array(body), {
-            status,
-            statusText: response.statusMessage ?? "",
-            headers,
-          }),
-        );
-      } catch (error) {
-        reject(new Error(`past the tunnel: ${error instanceof Error ? error.message : String(error)}`));
-      }
-    });
   });
 }

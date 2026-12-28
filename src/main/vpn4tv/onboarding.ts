@@ -5,11 +5,12 @@
 // pushes the subscription back to us over a long poll keyed by two ids: a UUID
 // (encoded in the QR / deep link) and a 10-digit code the user can type.
 //
-// Node makes two things much easier than on Apple: arbitrary request headers and
-// the SNI pin used when DNS for our host is blocked (tls.connect servername).
+// The key itself is downloaded by keyDownload.ts, like every other key.
 
 import { randomUUID, randomInt } from "node:crypto";
-import { connect as tlsConnect } from "node:tls";
+
+import { wholeFetch } from "./httpAnswer";
+import { anchorFetch, isOwnServer, mirrorUrl } from "./infra";
 
 export const TELEGRAM_BOT = "VPN4TV_Bot";
 export const POLL_ENDPOINT = "https://api.vpn4tv.com/poll";
@@ -17,9 +18,7 @@ export const POLL_ENDPOINT = "https://api.vpn4tv.com/poll";
 export const TELEGRAM_PROXY_URL =
   "tg://proxy?server=77.68.23.139&port=443&secret=eeda00e3c1b13bc091d0dde284f09a1dd27275747562652e7275";
 
-/** Our infrastructure anchor: bell's static IP, TLS pinned to its hostname. */
-const INFRA_ANCHOR = { ip: "152.53.207.6", sni: "bell.a4e.ar" };
-const INFRA_HOSTS = new Set(["api.vpn4tv.com", "bell.a4e.ar"]);
+const MAXIMUM_ANSWER_BYTES = 16 * 1024 * 1024;
 
 export interface DeviceIdentity {
   hwid: string;
@@ -78,86 +77,33 @@ export type PollOutcome =
   | { kind: "empty" }
   | { kind: "networkError" };
 
-/** api.vpn4tv.com → bell.a4e.ar mirror (bell proxies the same paths). */
-export function mirrorUrl(url: string): string {
-  return url.replace("//api.vpn4tv.com/", "//bell.a4e.ar/");
-}
-
 /**
  * GET with the same resilience as the mobile clients: a normal request first,
- * then — for our own hosts — the infra anchor (connect to bell's IP with the TLS
- * server name pinned to its hostname), which survives DNS blocking.
+ * then, for our own hosts, the mirror by its address, which survives DNS
+ * blocking. Null when neither answered.
  */
 export async function resilientGet(
   url: string,
   headers: Record<string, string>,
   timeoutMs = 30_000,
+  by: { usual: typeof wholeFetch; anchor: typeof anchorFetch } = { usual: wholeFetch, anchor: anchorFetch },
 ): Promise<string | null> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const request = { headers, timeoutMs, maximumBytes: MAXIMUM_ANSWER_BYTES };
+  const ways = [() => by.usual(url, request)];
+  if (isOwnServer(url)) {
+    ways.push(() => by.anchor(mirrorUrl(url), request));
+  }
+  for (const way of ways) {
     try {
-      const response = await fetch(url, { headers, signal: controller.signal });
-      if (response.status >= 200 && response.status < 500) {
+      const response = await way();
+      if (response.status < 500) {
         return await response.text();
       }
-    } finally {
-      clearTimeout(timer);
+    } catch {
+      // the next way
     }
-  } catch {
-    // fall through to the anchor
   }
-
-  let host: string;
-  try {
-    host = new URL(url).host;
-  } catch {
-    return null;
-  }
-  if (!INFRA_HOSTS.has(host)) {
-    return null;
-  }
-  try {
-    return await anchoredGet(mirrorUrl(url), headers, timeoutMs);
-  } catch {
-    return null;
-  }
-}
-
-/** HTTPS/1.1 GET to a pinned IP with an explicit TLS server name. */
-function anchoredGet(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string> {
-  const parsed = new URL(url);
-  const path = `${parsed.pathname}${parsed.search}`;
-  return new Promise((resolve, reject) => {
-    const socket = tlsConnect(
-      { host: INFRA_ANCHOR.ip, port: 443, servername: INFRA_ANCHOR.sni, timeout: timeoutMs },
-      () => {
-        const lines = [
-          `GET ${path.length > 0 ? path : "/"} HTTP/1.1`,
-          `Host: ${INFRA_ANCHOR.sni}`,
-          "Connection: close",
-          ...Object.entries(headers)
-            .filter(([key]) => key.toLowerCase() !== "host")
-            .map(([key, value]) => `${key}: ${value}`),
-          "",
-          "",
-        ];
-        socket.write(lines.join("\r\n"));
-      },
-    );
-    const chunks: Buffer[] = [];
-    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
-    socket.on("error", reject);
-    socket.on("timeout", () => {
-      socket.destroy();
-      reject(new Error("infra anchor timeout"));
-    });
-    socket.on("close", () => {
-      const raw = Buffer.concat(chunks);
-      const separator = raw.indexOf("\r\n\r\n");
-      resolve(separator < 0 ? raw.toString("utf8") : raw.subarray(separator + 4).toString("utf8"));
-    });
-  });
+  return null;
 }
 
 /** One poll for a single key (uuid or the typed code). */
@@ -190,118 +136,11 @@ export async function pollOnce(
   return { kind: "data", payload: record };
 }
 
-export interface SubscriptionFetch {
-  content: string;
-  title?: string;
-  updateIntervalHours?: number;
-  userInfo?: SubscriptionUserInfo;
-}
-
 export interface SubscriptionUserInfo {
   upload?: number;
   download?: number;
   total?: number;
   expireEpochSec?: number;
-}
-
-/**
- * api.vpn4tv.com before its bell mirror: two tries of 5 s each, a hard limit
- * for the whole request, as Android 5.4.4 (54402). Where api is blocked (the
- * SYN or the TLS handshake dropped) the full wait kept the client on it while
- * the mirror answers at once on the same networks; the mirror and the anchor
- * keep the full wait.
- */
-export const QUICK_ATTEMPTS = 2;
-export const QUICK_TIMEOUT_MS = 5_000;
-
-class RequestTimeout extends Error {}
-
-/** fetch with a limit on the whole request, the body included. */
-async function timedFetch(
-  url: string,
-  headers: Record<string, string>,
-  timeoutMs: number,
-): Promise<{ response: Response; body: string }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { headers, signal: controller.signal });
-    return { response, body: await response.text() };
-  } catch (error) {
-    if (controller.signal.aborted) {
-      throw new RequestTimeout(`no answer from ${url} in ${timeoutMs} ms`);
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function subscriptionFrom({ response, body }: { response: Response; body: string }): SubscriptionFetch {
-  return {
-    content: body,
-    title: decodeProfileTitle(response.headers.get("profile-title")),
-    updateIntervalHours: parseOptionalInt(response.headers.get("profile-update-interval")),
-    userInfo: parseUserInfo(response.headers.get("subscription-userinfo")),
-  };
-}
-
-/**
- * Fetch a subscription and the metadata headers the backend sets
- * (subscription-userinfo / profile-title / profile-update-interval): the
- * address itself (for api.vpn4tv.com [QUICK_ATTEMPTS] quick tries, again only
- * after a timeout), then the bell mirror, then the infra anchor.
- */
-export async function fetchSubscription(
-  url: string,
-  identity: DeviceIdentity,
-  timeoutMs = 30_000,
-  quickTimeoutMs = QUICK_TIMEOUT_MS,
-): Promise<SubscriptionFetch> {
-  const headers = deviceHeaders(identity);
-  const mirror = mirrorUrl(url);
-  const mirrored = mirror !== url;
-  let lastError: unknown = new Error(`no answer from ${url}`);
-  for (let attempt = 1; attempt <= QUICK_ATTEMPTS; attempt += 1) {
-    try {
-      const fetched = await timedFetch(url, headers, mirrored ? quickTimeoutMs : timeoutMs);
-      if (!mirrored || fetched.response.status < 500) {
-        return subscriptionFrom(fetched);
-      }
-      lastError = new Error(`HTTP ${fetched.response.status} from ${url}`);
-      break;
-    } catch (error) {
-      lastError = error;
-      if (mirrored && !(error instanceof RequestTimeout)) {
-        break;
-      }
-      if (attempt < QUICK_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
-      }
-    }
-  }
-  if (mirrored) {
-    try {
-      return subscriptionFrom(await timedFetch(mirror, headers, timeoutMs));
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  // DNS/TLS blocked → anchor, at the cost of the metadata headers.
-  let host = "";
-  try {
-    host = new URL(url).host;
-  } catch {
-    // not a URL: nothing more to try
-  }
-  if (INFRA_HOSTS.has(host)) {
-    try {
-      return { content: await anchoredGet(mirror, headers, timeoutMs) };
-    } catch {
-      // keep the error of the requests above
-    }
-  }
-  throw lastError;
 }
 
 /** "upload=N; download=N; total=N; expire=epoch" → fields. */
@@ -346,7 +185,8 @@ export function decodeProfileTitle(raw: string | null | undefined): string | und
   return decoded.length > 0 ? decoded : undefined;
 }
 
-function parseOptionalInt(raw: string | null | undefined): number | undefined {
+/** profile-update-interval: whole hours; undefined for none or anything else. */
+export function parseUpdateInterval(raw: string | null | undefined): number | undefined {
   if (!raw) {
     return undefined;
   }

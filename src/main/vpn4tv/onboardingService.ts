@@ -8,11 +8,10 @@
 import { BrowserWindow, ipcMain, shell } from "electron";
 
 import { VPN4TV_ONBOARDING_CALL, VPN4TV_ONBOARDING_EVENT } from "../../shared/ipc";
-import { convertCheckedKeys, createProfile, profilesState } from "../profiles";
-import { convertSubscription, identity } from "./index";
+import { convertCheckedKeys, createKeyProfile, createProfile, profilesState } from "../profiles";
+import { identity } from "./index";
 import {
   TELEGRAM_PROXY_URL,
-  fetchSubscription,
   formatPairingCode,
   newPairingCode,
   pollOnce,
@@ -124,7 +123,7 @@ async function pollKey(key: string, version: string): Promise<"done" | "empty" |
         ? payload.config.filter((entry): entry is string => typeof entry === "string")
         : [];
       try {
-        const profileName = await importConfigs(entries, version);
+        const profileName = await importConfigs(entries);
         broadcast({ type: "imported", profileName });
         session = null;
         return "done";
@@ -143,7 +142,7 @@ async function pollKey(key: string, version: string): Promise<"done" | "empty" |
  * remote profile so it keeps auto-updating; inline configs are converted and
  * stored as a local profile.
  */
-async function importConfigs(entries: string[], version: string): Promise<string> {
+async function importConfigs(entries: string[]): Promise<string> {
   if (entries.length === 0) {
     throw new Error("The bot sent an empty configuration.");
   }
@@ -151,18 +150,8 @@ async function importConfigs(entries: string[], version: string): Promise<string
     (entry) => entry.startsWith("http://") || entry.startsWith("https://"),
   );
   if (remoteUrl !== undefined) {
-    const fetched = await fetchSubscription(remoteUrl, identity(version));
-    // Validate before storing so a broken subscription fails here, visibly.
-    convertSubscription(fetched.content);
-    const name = uniqueName(fetched.title ?? "VPN4TV Premium");
-    await createProfile({
-      name,
-      type: "remote",
-      remoteUrl,
-      autoUpdate: true,
-      autoUpdateIntervalMinutes: Math.max(60, (fetched.updateIntervalHours ?? 1) * 60),
-    });
-    return name;
+    const profile = await createKeyProfile(remoteUrl, (title) => uniqueName(title ?? "VPN4TV Premium"));
+    return profile.name;
   }
 
   const content = await convertCheckedKeys(entries.join("\n"));

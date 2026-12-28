@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { app } from "electron";
 
 import { ServiceStatus_Type } from "../../shared/gen/daemon/started_service_pb";
-import { serviceLogLines } from "../appLog";
+import { keyLines, serviceLogLines } from "../appLog";
 import { desktopService } from "../daemon";
 import * as appReports from "../appReports";
 import * as reports from "../reports";
@@ -144,6 +144,13 @@ async function state(): Promise<string[]> {
     );
   });
   await line(() => interfacesLine(networkInterfaces()));
+  await line(() => {
+    const downloads = keyLines();
+    return downloads.length === 0
+      ? null
+      : ["the last key downloads that did not go straight through, UTC:", ...downloads.map(({ at, message, times, last }) =>
+          `  ${clock(at, true)} ${message}${times > 1 ? ` (${times} times, the last at ${clock(last, true)})` : ""}`)].join("\n");
+  });
   await line(async () => {
     let entries: { name: string; crashedAt: number }[];
     let whose = "";

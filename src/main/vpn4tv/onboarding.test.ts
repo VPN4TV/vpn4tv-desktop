@@ -4,13 +4,13 @@ import { test } from "node:test";
 import {
   decodeProfileTitle,
   deviceHeaders,
-  fetchSubscription,
   formatPairingCode,
   isExpired,
-  mirrorUrl,
   newHwid,
   newPairingCode,
+  parseUpdateInterval,
   parseUserInfo,
+  resilientGet,
   telegramDeepLink,
   telegramQRLink,
 } from "./onboarding";
@@ -42,11 +42,6 @@ test("device headers carry the id, platform and version", () => {
   assert.equal(headers["User-Agent"], "VPN4TV-Desktop/1.0.0");
 });
 
-test("api host is mirrored to bell for the infra anchor", () => {
-  assert.equal(mirrorUrl("https://api.vpn4tv.com/poll?uuid=x"), "https://bell.a4e.ar/poll?uuid=x");
-  assert.equal(mirrorUrl("https://example.com/poll"), "https://example.com/poll");
-});
-
 test("subscription-userinfo parsing", () => {
   const info = parseUserInfo("upload=100; download=200; total=1000; expire=1805410844");
   assert.deepEqual(info, { upload: 100, download: 200, total: 1000, expireEpochSec: 1805410844 });
@@ -68,33 +63,32 @@ test("profile-title decodes plain and base64 forms", () => {
   assert.equal(decodeProfileTitle(null), undefined);
 });
 
-test("a silent api gets two quick tries, then the bell mirror answers with its headers", async () => {
-  const realFetch = globalThis.fetch;
-  const asked: string[] = [];
-  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    asked.push(url);
-    if (url.startsWith("https://api.vpn4tv.com/")) {
-      // a dropped TLS handshake: no answer until the caller gives up
-      return new Promise<Response>((_, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-      });
-    }
-    return Promise.resolve(new Response("vless://x", { headers: { "profile-title": "Mirror" } }));
-  }) as typeof fetch;
-  try {
-    const identity = { hwid: "h", version: "1.0.0" };
-    const started = Date.now();
-    const result = await fetchSubscription("https://api.vpn4tv.com/configs/1/x", identity, 30_000, 50);
-    assert.deepEqual(asked, [
-      "https://api.vpn4tv.com/configs/1/x",
-      "https://api.vpn4tv.com/configs/1/x",
-      "https://bell.a4e.ar/configs/1/x",
-    ]);
-    assert.equal(result.content, "vless://x");
-    assert.equal(result.title, "Mirror");
-    assert.ok(Date.now() - started < 5_000, "the quick tries must not wait the full timeout");
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+test("profile-update-interval is a number of hours or nothing", () => {
+  assert.equal(parseUpdateInterval("12"), 12);
+  assert.equal(parseUpdateInterval(""), undefined);
+  assert.equal(parseUpdateInterval(null), undefined);
+  assert.equal(parseUpdateInterval("soon"), undefined);
+});
+
+test("a poll goes by the link, then to the mirror by its address", async () => {
+  const POLL = "https://api.vpn4tv.com/poll?uuid=1234567890";
+  const run = async (url: string, usual: () => Response, anchor: () => Response) => {
+    const asked: string[] = [];
+    const text = await resilientGet(url, {}, 1_000, {
+      usual: async (link) => (asked.push(`usual ${link}`), usual()),
+      anchor: async (link) => (asked.push(`anchor ${link}`), anchor()),
+    });
+    return { asked, text };
+  };
+  const fails = (): Response => {
+    throw new TypeError("fetch failed");
+  };
+  const says = (body: string, status = 200) => () => new Response(body, { status });
+  assert.deepEqual(await run(POLL, says("straight"), fails), { asked: [`usual ${POLL}`], text: "straight" });
+  const both = [`usual ${POLL}`, "anchor https://bell.a4e.ar/poll?uuid=1234567890"];
+  assert.deepEqual(await run(POLL, fails, says("by the mirror")), { asked: both, text: "by the mirror" });
+  assert.deepEqual(await run(POLL, says("bad gateway", 502), says("by the mirror")), { asked: both, text: "by the mirror" });
+  assert.deepEqual(await run(POLL, fails, fails), { asked: both, text: null });
+  assert.deepEqual(await run(POLL, fails, says("bad gateway", 502)), { asked: both, text: null });
+  assert.deepEqual(await run("https://example.com/x", fails, says("no")), { asked: ["usual https://example.com/x"], text: null });
 });
