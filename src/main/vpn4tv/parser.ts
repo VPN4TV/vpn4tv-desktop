@@ -7,6 +7,7 @@
 // a prefix, AmneziaWG) are flagged on the result; the generator turns them into
 // socks→loopback outbounds and the core starts the embedded bridge.
 
+import { domainToASCII } from "node:url";
 import { inflateSync } from "node:zlib";
 
 import {
@@ -120,10 +121,64 @@ export function usableReality(proxy: ProxyConfig): boolean {
   return usable;
 }
 
+/**
+ * A server's name as DNS and TLS take it: a national one in its xn-- form, and without the characters nobody sees.
+ * One seller hides a mark of the customer's in the address, 66 zero-width characters behind «.ru», and the lookup of
+ * such a name finds nothing (report L6MX28, 2026-12-29); v2rayNG drops them too. A plain name comes back as it is.
+ * As Android ProxyParser.asciiHost.
+ */
+export function asciiHost(name: string): string {
+  if (/^[\x21-\x7e]*$/.test(name)) {
+    return name;
+  }
+  const seen = name.replace(/\p{Cf}/gu, "").trim();
+  return domainToASCII(seen) || seen;
+}
+
+/** Where a server's settings, the core's and Xray's, hold a name: the address, the name in TLS, the Host header. */
+const NAME_FIELDS = new Set(["server", "address", "server_name", "serverName", "host", "Host"]);
+
+/** asciiHost for every name in the server; its title stays. A ready config of the core is not ours to change. */
+export function plainNames(proxy: ProxyConfig): ProxyConfig {
+  if (proxy.type === "singbox") {
+    return proxy;
+  }
+  const plain = (value: unknown): unknown =>
+    typeof value === "string" ? asciiHost(value) : Array.isArray(value) ? value.map(plain) : value;
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+    } else if (node !== null && typeof node === "object") {
+      const settings = node as Json;
+      for (const [key, value] of Object.entries(settings)) {
+        if (NAME_FIELDS.has(key) && (typeof value === "string" || Array.isArray(value))) {
+          settings[key] = plain(value) as Json[string];
+        } else {
+          walk(value);
+        }
+      }
+    }
+  };
+  walk(proxy.outbound);
+  walk(proxy.xrayOutbound);
+  const server = asciiHost(proxy.server);
+  if (server === proxy.server) {
+    return proxy;
+  }
+  // The bridges for Outline and AmneziaWG get their settings as text, the name among it.
+  return {
+    ...proxy,
+    server,
+    ...(proxy.outlineUrl === undefined ? {} : { outlineUrl: proxy.outlineUrl.replaceAll(proxy.server, server) }),
+    ...(proxy.awgIni === undefined ? {} : { awgIni: proxy.awgIni.replaceAll(proxy.server, server) }),
+  };
+}
+
 export function parseLine(line: string): ProxyConfig | null {
   let proxy: ProxyConfig | null;
   try {
-    proxy = parseAnyLine(line);
+    const parsed = parseAnyLine(line);
+    proxy = parsed === null ? null : plainNames(parsed);
   } catch (error) {
     // One link that cannot be read is one server less, not the whole key (as on Android).
     console.warn(`vpn4tv: skipping a link that cannot be read: ${error instanceof Error ? error.name : "error"}`);
@@ -233,7 +288,7 @@ export function decodeVpn4tvLink(content: string): string | null {
 }
 
 export function parseSubscription(content: string): ProxyConfig[] {
-  return parseWholeSubscription(content).filter(usableReality);
+  return parseWholeSubscription(content).map(plainNames).filter(usableReality);
 }
 
 function parseWholeSubscription(content: string): ProxyConfig[] {

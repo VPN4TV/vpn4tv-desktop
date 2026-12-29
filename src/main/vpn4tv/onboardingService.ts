@@ -62,8 +62,8 @@ function start(version: string): OnboardingSession {
     proxyUrl: TELEGRAM_PROXY_URL,
   };
   created.codeDisplay = formatPairingCode(created.code);
-  created.qrLink = telegramQRLink(created.uuid);
-  created.deepLink = telegramDeepLink(created.uuid);
+  created.qrLink = telegramQRLink(created.uuid, version);
+  created.deepLink = telegramDeepLink(created.uuid, version);
   session = created;
   void pollLoop(created, version);
   return created;

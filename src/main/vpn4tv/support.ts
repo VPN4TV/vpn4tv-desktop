@@ -132,12 +132,24 @@ export function parseProxyURI(uri: string): ParsedURI | null {
     scheme,
     userInfo: userInfoEncoded === undefined ? undefined : safeDecode(userInfoEncoded),
     userInfoEncoded,
-    host: hostPort?.host,
+    // Encoded like the rest of a link: «пример.рф» may stand as %D0%BF…, and Android's Uri decodes it as well.
+    host: hostPort === null ? undefined : decodedHost(hostPort.host),
     port: hostPort?.port ?? 0,
     portText: hostPort?.portText ?? "",
     fragment: fragment && fragment.length > 0 ? fragment : undefined,
     query,
   };
+}
+
+function decodedHost(host: string): string {
+  if (!host.includes("%")) {
+    return host;
+  }
+  try {
+    return decodeURIComponent(host);
+  } catch {
+    return host;
+  }
 }
 
 function safeDecode(value: string): string {

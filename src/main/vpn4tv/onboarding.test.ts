@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  appMark,
   decodeProfileTitle,
   deviceHeaders,
   formatPairingCode,
@@ -30,8 +31,24 @@ test("pairing code is 10 digits and formats into groups", () => {
 
 test("telegram links: QR uses https, the button uses tg://", () => {
   const uuid = "abc123";
-  assert.equal(telegramQRLink(uuid), "https://telegram.me/VPN4TV_Bot?start=abc123");
-  assert.equal(telegramDeepLink(uuid), "tg://resolve?domain=VPN4TV_Bot&start=abc123");
+  assert.equal(telegramQRLink(uuid, "1.0.4"), "https://telegram.me/VPN4TV_Bot?start=abc123_v1-0-4");
+  assert.equal(telegramDeepLink(uuid, "1.0.4"), "tg://resolve?domain=VPN4TV_Bot&start=abc123_v1-0-4");
+});
+
+test("the version behind the id is one the bot takes, or none", () => {
+  // The bot's own rule (parseStart of the head, 2026-12-28): with anything else behind it the id is lost.
+  const behind = /_v(\d{1,2}-\d{1,2}-\d{1,3})(?:-a(\d{1,2}))?$/;
+  const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+  for (const version of ["1.0.4", "1.12.103", "1.0.4-beta.2"]) {
+    const start = new URL(telegramQRLink(id, version)).searchParams.get("start") ?? "";
+    assert.match(start, behind, version);
+    assert.equal(start.replace(behind, ""), id);
+    assert.ok(start.length <= 64, "Telegram's limit");
+  }
+  assert.equal(appMark("1.0.4-beta.2"), "_v1-0-4");
+  for (const version of ["", "dev", "1.0", "v1.0.4", "1.0.1000", "123.0.1"]) {
+    assert.equal(appMark(version), "", version);
+  }
 });
 
 test("device headers carry the id, platform and version", () => {

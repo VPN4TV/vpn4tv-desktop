@@ -62,14 +62,25 @@ export function formatPairingCode(code: string): string {
   return `${code[0]} ${code.slice(1, 4)} ${code.slice(4, 7)} ${code.slice(7)}`;
 }
 
+/**
+ * "_v1-0-4": the app's version behind the id in the bot's link. The phone brings it to the bot, so support knows it
+ * also where this computer never gets through to our server. The bot knows the id only if what follows it is exactly
+ * this (parseStart of the head), so a version of another form is left out. As Android PlayBilling.appMark, which adds
+ * Android's level.
+ */
+export function appMark(version: string): string {
+  const numbers = /^(\d{1,2})\.(\d{1,2})\.(\d{1,3})(?!\d)/.exec(version);
+  return numbers === null ? "" : `_v${numbers[1]}-${numbers[2]}-${numbers[3]}`;
+}
+
 /** https link for the QR (a phone camera opens the bot through t.me). */
-export function telegramQRLink(uuid: string): string {
-  return `https://telegram.me/${TELEGRAM_BOT}?start=${uuid}`;
+export function telegramQRLink(uuid: string, version: string): string {
+  return `https://telegram.me/${TELEGRAM_BOT}?start=${uuid}${appMark(version)}`;
 }
 
 /** tg:// deep link for the on-device button — opens the app, not a browser. */
-export function telegramDeepLink(uuid: string): string {
-  return `tg://resolve?domain=${TELEGRAM_BOT}&start=${uuid}`;
+export function telegramDeepLink(uuid: string, version: string): string {
+  return `tg://resolve?domain=${TELEGRAM_BOT}&start=${uuid}${appMark(version)}`;
 }
 
 export type PollOutcome =
