@@ -11,6 +11,7 @@ import {
   newPairingCode,
   parseUpdateInterval,
   parseUserInfo,
+  pollOutcome,
   resilientGet,
   telegramDeepLink,
   telegramQRLink,
@@ -49,6 +50,25 @@ test("the version behind the id is one the bot takes, or none", () => {
   for (const version of ["", "dev", "1.0", "v1.0.4", "1.0.1000", "123.0.1"]) {
     assert.equal(appMark(version), "", version);
   }
+});
+
+test("the proxy for Telegram is the one the server names, and nothing else is taken from there", () => {
+  const webproxy = "tg://webproxy?server=proxy.example.com&secret=dd00000000000000000000000000000000";
+  const proxy = (answer: unknown) => {
+    const outcome = pollOutcome(JSON.stringify(answer));
+    assert.equal(outcome.kind, "empty");
+    return outcome.kind === "empty" ? outcome.proxy : undefined;
+  };
+  assert.equal(proxy({ type: "timeout", tg: [webproxy, "tg://proxy?server=192.0.2.10"] }), webproxy);
+  assert.equal(proxy({ type: "timeout", tg: ["https://t.me/webproxy?server=a", 7, null, "tg://proxy?server=192.0.2.10"] }), "tg://proxy?server=192.0.2.10");
+  assert.equal(proxy({ type: "timeout" }), null);
+  for (const tg of [[], webproxy, {}, ["tg://resolve?domain=x"], ["file:///etc/passwd"], [` ${webproxy}`], ["tg://webproxy"]]) {
+    assert.equal(proxy({ type: "timeout", tg }), null, JSON.stringify(tg));
+  }
+  // A page of the network's own is no answer of our server: what it named before stays.
+  assert.deepEqual(pollOutcome("<html>login</html>"), { kind: "empty" });
+  assert.deepEqual(pollOutcome(null), { kind: "networkError" });
+  assert.equal(pollOutcome('{"type":"user_info","tg":["x"]}').kind, "data");
 });
 
 test("device headers carry the id, platform and version", () => {

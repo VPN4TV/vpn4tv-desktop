@@ -14,9 +14,6 @@ import { anchorFetch, isOwnServer, mirrorUrl } from "./infra";
 
 export const TELEGRAM_BOT = "VPN4TV_Bot";
 export const POLL_ENDPOINT = "https://api.vpn4tv.com/poll";
-/** MTProto proxy for users whose Telegram cannot connect at all. */
-export const TELEGRAM_PROXY_URL =
-  "tg://proxy?server=77.68.23.139&port=443&secret=eeda00e3c1b13bc091d0dde284f09a1dd27275747562652e7275";
 
 const MAXIMUM_ANSWER_BYTES = 16 * 1024 * 1024;
 
@@ -85,8 +82,20 @@ export function telegramDeepLink(uuid: string, version: string): string {
 
 export type PollOutcome =
   | { kind: "data"; payload: Record<string, unknown> }
-  | { kind: "empty" }
+  /** Nothing for us yet. proxy: see telegramProxy; undefined when the answer was not one of our server. */
+  | { kind: "empty"; proxy?: string | null }
   | { kind: "networkError" };
+
+/**
+ * Our proxy for Telegram, for those whose Telegram does not open without one: a tg:// link the server names in its
+ * answer to a poll that brought nothing yet. None of it is in the program: when a proxy gets closed, the next answer
+ * names another (until 1.0.4 one address was built in). Nothing but a proxy is taken from there. As Android TelegramProxy.
+ */
+export function telegramProxy(answer: Record<string, unknown>): string | null {
+  const links = Array.isArray(answer.tg) ? (answer.tg as unknown[]) : [];
+  const link = links.find((entry) => typeof entry === "string" && /^tg:\/\/(?:webproxy|proxy|socks)\?[!-~]+$/.test(entry));
+  return typeof link === "string" ? link : null;
+}
 
 /**
  * GET with the same resilience as the mobile clients: a normal request first,
@@ -128,6 +137,11 @@ export async function pollOnce(
     deviceHeaders(identity),
     timeoutMs,
   );
+  return pollOutcome(body);
+}
+
+/** What the server's answer to a poll says; null: none came. */
+export function pollOutcome(body: string | null): PollOutcome {
   if (body === null) {
     return { kind: "networkError" };
   }
@@ -142,7 +156,7 @@ export async function pollOnce(
   }
   const record = payload as Record<string, unknown>;
   if (record.type === "timeout") {
-    return { kind: "empty" };
+    return { kind: "empty", proxy: telegramProxy(record) };
   }
   return { kind: "data", payload: record };
 }

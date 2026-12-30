@@ -11,7 +11,6 @@ import { VPN4TV_ONBOARDING_CALL, VPN4TV_ONBOARDING_EVENT } from "../../shared/ip
 import { convertCheckedKeys, createKeyProfile, createProfile, profilesState } from "../profiles";
 import { identity } from "./index";
 import {
-  TELEGRAM_PROXY_URL,
   formatPairingCode,
   newPairingCode,
   pollOnce,
@@ -29,13 +28,15 @@ export interface OnboardingSession {
   codeDisplay: string;
   qrLink: string;
   deepLink: string;
-  proxyUrl: string;
+  /** Our proxy for Telegram, while the server names one (telegramProxy). */
+  proxyUrl: string | null;
 }
 
 export type OnboardingEvent =
   | { type: "user"; name: string }
   | { type: "imported"; profileName: string }
   | { type: "error"; message: string }
+  | { type: "proxy"; link: string | null }
   | { type: "offline" }
   // The poll gave up: the code on screen is dead and must be replaced.
   | { type: "expired" };
@@ -59,7 +60,7 @@ function start(version: string): OnboardingSession {
     codeDisplay: "",
     qrLink: "",
     deepLink: "",
-    proxyUrl: TELEGRAM_PROXY_URL,
+    proxyUrl: null,
   };
   created.codeDisplay = formatPairingCode(created.code);
   created.qrLink = telegramQRLink(created.uuid, version);
@@ -80,7 +81,7 @@ async function pollLoop(active: OnboardingSession, version: string): Promise<voi
 
   while (!cancelled && session === active && Date.now() < deadline) {
     // Both keys: whichever the user actually used reaches the same session.
-    const outcomes = [await pollKey(active.uuid, version), await pollKey(active.code, version)];
+    const outcomes = [await pollKey(active, active.uuid, version), await pollKey(active, active.code, version)];
     if (cancelled || session !== active) {
       return;
     }
@@ -102,10 +103,21 @@ async function pollLoop(active: OnboardingSession, version: string): Promise<voi
   }
 }
 
-async function pollKey(key: string, version: string): Promise<"done" | "empty" | "networkError"> {
+async function pollKey(
+  active: OnboardingSession,
+  key: string,
+  version: string,
+): Promise<"done" | "empty" | "networkError"> {
   const outcome = await pollOnce(key, identity(version));
-  if (outcome.kind !== "data") {
-    return outcome.kind === "networkError" ? "networkError" : "empty";
+  if (outcome.kind === "networkError") {
+    return "networkError";
+  }
+  if (outcome.kind === "empty") {
+    if (outcome.proxy !== undefined && outcome.proxy !== active.proxyUrl && session === active) {
+      active.proxyUrl = outcome.proxy;
+      broadcast({ type: "proxy", link: outcome.proxy });
+    }
+    return "empty";
   }
   const payload = outcome.payload;
   switch (payload.type) {

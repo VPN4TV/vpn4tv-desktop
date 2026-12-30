@@ -400,14 +400,16 @@ export interface VPN4TVOnboardingSession {
   codeDisplay: string;
   qrLink: string;
   deepLink: string;
-  proxyUrl: string;
+  proxyUrl: string | null;
 }
 
 export type VPN4TVOnboardingEvent =
   | { type: "user"; name: string }
   | { type: "imported"; profileName: string }
   | { type: "error"; message: string }
-  | { type: "offline" };
+  | { type: "proxy"; link: string | null }
+  | { type: "offline" }
+  | { type: "expired" };
 
 export interface VPN4TVSubscriptionInfo {
   upload?: number;
