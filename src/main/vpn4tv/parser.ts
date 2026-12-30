@@ -333,6 +333,15 @@ function parseWholeSubscription(content: string): ProxyConfig[] {
     .filter((config): config is ProxyConfig => config !== null);
 }
 
+/**
+ * The body of a subscription for putting other servers beside it: a list in
+ * base64 is opened first. With a link after it the whole text reads as links,
+ * and the list as one line that is none (2026-12-30).
+ */
+export function plainList(body: string): string {
+  return tryBase64Subscription(body) ?? body;
+}
+
 function tryBase64Subscription(input: string): string | null {
   const trimmed = input.trim();
   if (trimmed.includes("://")) {

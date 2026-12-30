@@ -3,6 +3,7 @@ import { BrowserWindow, app, dialog, ipcMain } from "electron";
 import { copyFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+import { type KeyAnswer, isKeyAddress, readKeyPage, throughPage, unfoldKeyPage } from "./vpn4tv/keyPage";
 import { pickApplication, runningApplications } from "./vpn4tv/applications";
 import { sendSupportReport, type SupportReportResult } from "./vpn4tv/supportReport";
 import { decodeVpn4tvLink } from "./vpn4tv/parser";
@@ -284,8 +285,8 @@ async function readLimitedResponse(
 // (vpn4tv/outboundSkip.ts); the next start writes them to the service log.
 const leftOutOfKey = new Map<string, ReadonlyMap<string, string>>();
 
-async function fetchRemoteContent(remoteUrl: string, profileId?: string): Promise<string> {
-  return (await fetchRemoteProfile(remoteUrl, profileId)).content;
+async function fetchRemoteContent(remoteUrl: string, profileId?: string, adding = false): Promise<string> {
+  return (await fetchRemoteProfile(remoteUrl, profileId, undefined, false, adding)).content;
 }
 
 // VPN4TV: the way past the tunnel of the running service (vpn4tv/pastTunnel.ts)
@@ -358,12 +359,7 @@ interface FetchedKey {
 // Mirrors libbox's HTTPClient (experimental/libbox/http.go): SetURL turns
 // URL userinfo into a basic Authorization header, and Execute accepts only
 // HTTP 200, reporting other statuses as "HTTP <Status>: <body>".
-async function fetchRemoteProfile(
-  remoteUrl: string,
-  profileId?: string,
-  stored?: string,
-  pastTunnelFirst = false,
-): Promise<FetchedKey> {
+async function fetchSubscription(remoteUrl: string, pastTunnelFirst: boolean): Promise<KeyAnswer> {
   const requestUrl = new URL(remoteUrl);
   // VPN4TV: identify the install and the platform — the backend tailors the
   // returned subscription on x-device-os.
@@ -393,14 +389,29 @@ async function fetchRemoteProfile(
     }
     throw new Error(`HTTP ${status}: ${body}`);
   }
+  return { body: await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES), headers: response.headers };
+}
+
+/** `adding`: the key has no servers yet, so of a key page the servers in its link will do (vpn4tv/keyPage.ts). */
+async function fetchRemoteProfile(
+  remoteUrl: string,
+  profileId?: string,
+  stored?: string,
+  pastTunnelFirst = false,
+  adding = false,
+): Promise<FetchedKey> {
+  const page = readKeyPage(remoteUrl);
+  const { body: subscription, headers, name } =
+    page === null
+      ? await fetchSubscription(remoteUrl, pastTunnelFirst)
+      : await throughPage(page, adding, (link) => fetchSubscription(link, pastTunnelFirst));
   // VPN4TV: subscriptions arrive as proxy URIs / Xray JSON / base64 / vpn://,
   // not as sing-box configs — convert before anything stores or starts them.
   // A response that already is a sing-box config passes through untouched.
   if (profileId !== undefined) {
-    rememberSubscriptionInfo(profileId, response.headers);
-    rememberGeneration(profileId, response.headers);
+    rememberSubscriptionInfo(profileId, headers);
+    rememberGeneration(profileId, headers);
   }
-  const subscription = await readLimitedResponse(response, MAXIMUM_REMOTE_PROFILE_BYTES);
   // Checked by the core, and without the server it refuses, if there is one:
   // it used to fail the whole key (vpn4tv/outboundSkip.ts).
   const leftOut = new Map<string, string>();
@@ -417,13 +428,13 @@ async function fetchRemoteProfile(
     subscriptionServersMark(subscription) + (leftOut.size === 0 ? "" : ` left out: ${[...leftOut.keys()].join(", ")}`);
   // VPN4TV: what our server says about "Russia direct" for this subscription
   // (x-vpn4tv-ru-direct, x-vpn4tv-ru-vpn), from a successful response only.
-  const routingChanged = profileId !== undefined && rememberRuDirect(profileId, response.headers);
+  const routingChanged = profileId !== undefined && rememberRuDirect(profileId, headers);
   return {
     content,
     routingChanged,
     servers,
-    title: decodeProfileTitle(response.headers.get("profile-title")),
-    updateIntervalHours: parseUpdateInterval(response.headers.get("profile-update-interval")),
+    title: decodeProfileTitle(headers.get("profile-title")) ?? name,
+    updateIntervalHours: parseUpdateInterval(headers.get("profile-update-interval")),
   };
 }
 
@@ -1456,7 +1467,7 @@ const handlers: Record<
         throw new Error("missing remote URL");
       }
       profile.remoteUrl = init.remoteUrl;
-      content = await fetchRemoteContent(init.remoteUrl, profile.id);
+      content = await fetchRemoteContent(init.remoteUrl, profile.id, true);
       await checkConfig(content);
       profile.lastUpdated = Date.now();
     } else {
@@ -1677,9 +1688,10 @@ const handlers: Record<
 export async function importPastedContent(name: string, text: string): Promise<string> {
   // vpn4tv:// wraps whatever the user would otherwise paste — unwrap before
   // deciding whether this is a subscription to keep updating or a one-off.
-  const trimmed = (decodeVpn4tvLink(text) ?? text).trim();
+  // A key page (VPN Generator's) stays an address too, or turns into its servers.
+  const trimmed = unfoldKeyPage((decodeVpn4tvLink(text) ?? text).trim()).join("\n");
   const profile = await createProfile(
-    /^https?:\/\/\S+$/iu.test(trimmed)
+    isKeyAddress(trimmed)
       ? { name, type: "remote", remoteUrl: trimmed, autoUpdate: true }
       : { name, type: "local", content: await convertCheckedKeys(trimmed) },
   );
@@ -1709,7 +1721,7 @@ export async function createKeyProfile(
   nameFor: (title: string | undefined) => string,
 ): Promise<ProfileMetadata> {
   const id = crypto.randomUUID();
-  const { content, title, updateIntervalHours } = await fetchRemoteProfile(remoteUrl, id);
+  const { content, title, updateIntervalHours } = await fetchRemoteProfile(remoteUrl, id, undefined, false, true);
   await checkConfig(content);
   return await insertProfile(
     {

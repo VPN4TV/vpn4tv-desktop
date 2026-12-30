@@ -10,6 +10,7 @@ import { BrowserWindow, ipcMain, shell } from "electron";
 import { VPN4TV_ONBOARDING_CALL, VPN4TV_ONBOARDING_EVENT } from "../../shared/ipc";
 import { convertCheckedKeys, createKeyProfile, createProfile, profilesState } from "../profiles";
 import { identity } from "./index";
+import { isKeyAddress, unfoldKeyPage } from "./keyPage";
 import {
   formatPairingCode,
   newPairingCode,
@@ -158,15 +159,14 @@ async function importConfigs(entries: string[]): Promise<string> {
   if (entries.length === 0) {
     throw new Error("The bot sent an empty configuration.");
   }
-  const remoteUrl = entries.find(
-    (entry) => entry.startsWith("http://") || entry.startsWith("https://"),
-  );
+  const keys = entries.flatMap((entry) => unfoldKeyPage(entry.trim()));
+  const remoteUrl = keys.find(isKeyAddress);
   if (remoteUrl !== undefined) {
     const profile = await createKeyProfile(remoteUrl, (title) => uniqueName(title ?? "VPN4TV Premium"));
     return profile.name;
   }
 
-  const content = await convertCheckedKeys(entries.join("\n"));
+  const content = await convertCheckedKeys(keys.join("\n"));
   const name = uniqueName("VPN4TV");
   await createProfile({ name, type: "local", content });
   return name;

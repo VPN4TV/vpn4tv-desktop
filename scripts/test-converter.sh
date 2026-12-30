@@ -38,6 +38,8 @@ cat > "$OUT/tsconfig.json" <<EOF
   "include": [
     "$PWD/src/main/vpn4tv/support.ts",
     "$PWD/src/main/vpn4tv/parser.ts",
+    "$PWD/src/main/vpn4tv/keyPage.ts",
+    "$PWD/src/main/vpn4tv/keyPage.test.ts",
     "$PWD/src/main/vpn4tv/generator.ts",
     "$PWD/src/main/vpn4tv/onboarding.ts",
     "$PWD/src/main/vpn4tv/httpAnswer.ts",
@@ -72,7 +74,10 @@ cat > "$OUT/tsconfig.json" <<EOF
     "$PWD/src/main/vpn4tv/pastTunnel.ts",
     "$PWD/src/main/vpn4tv/pastTunnel.test.ts",
     "$PWD/src/main/vpn4tv/outboundSkip.ts",
-    "$PWD/src/main/vpn4tv/outboundSkip.test.ts"
+    "$PWD/src/main/vpn4tv/outboundSkip.test.ts",
+    "$PWD/src/main/vpn4tv/serverNames.test.ts",
+    "$PWD/src/main/vpn4tv/bridgeAuth.ts",
+    "$PWD/src/main/vpn4tv/bridgeAuth.test.ts"
   ]
 }
 EOF
