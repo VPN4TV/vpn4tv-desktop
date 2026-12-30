@@ -580,6 +580,13 @@ function parseNaive(uri: string): ProxyConfig | null {
   if (isQuic) {
     outbound.quic = true;
   }
+  // UDP inside the server's own connection, where the link says the server
+  // takes it (uot=2, the version of sing-box's protocol). Without a word naive
+  // carries TCP only (generator.ts carriesUdp).
+  const uot = Number(parsed.query.uot);
+  if (uot === 1 || uot === 2) {
+    outbound.udp_over_tcp = { enabled: true, version: uot };
+  }
   return { tag: name, type: "naive", server: host, serverPort: port, outbound };
 }
 

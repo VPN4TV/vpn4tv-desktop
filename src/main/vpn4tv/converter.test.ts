@@ -618,3 +618,19 @@ test("a stray percent sign in a link costs no key and no server", () => {
   assert.deepEqual(servers.map((server) => server.tag), ["Server", "50% off", "100%", "Naive"]);
   assert.equal(servers[3].outbound.password, "p%zz+");
 });
+
+test("naive carries UDP where its link says the server takes it, and the profile then refuses none", () => {
+  const link = (query: string) => `naive+https://user:pass@nl.example.net:443${query}#NL1N`;
+  const outbound = (query: string) => parseSubscription(link(query))[0].outbound;
+  assert.deepEqual(outbound("?uot=2").udp_over_tcp, { enabled: true, version: 2 });
+  assert.deepEqual(outbound("?sni=a.example&uot=1").udp_over_tcp, { enabled: true, version: 1 });
+  for (const query of ["", "?sni=a.example", "?uot=0", "?uot=3", "?uot=yes"]) {
+    assert.equal("udp_over_tcp" in outbound(query), false, query);
+  }
+  const refusesUdp = (query: string): boolean =>
+    (JSON.parse(generateConfig(parseSubscription(link(query)), {})).route.rules as { network?: string; action?: string }[]).some(
+      (rule) => rule.network === "udp" && rule.action === "reject",
+    );
+  assert.equal(refusesUdp("?uot=2"), false);
+  assert.equal(refusesUdp(""), true);
+});
