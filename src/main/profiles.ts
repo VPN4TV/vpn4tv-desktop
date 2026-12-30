@@ -18,6 +18,7 @@ import {
   serverHosts,
   stripFakeDns,
 } from "./vpn4tv/dns";
+import { timePastTunnel } from "./vpn4tv/deviceTime";
 import { applyIPv6Support } from "./vpn4tv/ipv6";
 import {
   type OutlineKeyOutcome,
@@ -807,8 +808,9 @@ async function startServiceNow(
     if (fakeDnsAutoDisabled) {
       transformed = stripFakeDns(transformed);
     }
-    // VPN4TV: the bridges' SOCKS5 inbounds want a password (bridgeAuth.ts).
-    const base = applyBridgeAuth(applyIPv6Support(transformed));
+    // VPN4TV: the computer sets its clock past the tunnel (deviceTime.ts), and
+    // the bridges' SOCKS5 inbounds want a password (bridgeAuth.ts).
+    const base = applyBridgeAuth(applyIPv6Support(timePastTunnel(transformed)));
     if (request.newSession === true) {
       russiaDirect.newSession();
     }

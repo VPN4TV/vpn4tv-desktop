@@ -50,6 +50,8 @@ cat > "$OUT/tsconfig.json" <<EOF
     "$PWD/src/main/vpn4tv/refreshPlan.test.ts",
     "$PWD/src/main/vpn4tv/dns.ts",
     "$PWD/src/main/vpn4tv/ipv6.ts",
+    "$PWD/src/main/vpn4tv/deviceTime.ts",
+    "$PWD/src/main/vpn4tv/deviceTime.test.ts",
     "$PWD/src/main/vpn4tv/russiaDirect.ts",
     "$PWD/src/main/vpn4tv/russiaDirectLists.generated.ts",
     "$PWD/src/main/vpn4tv/ruleSets.generated.ts",
