@@ -32,7 +32,7 @@ and the program files are signed by VPN4TV LLC.
   10-digit code to [@VPN4TV_Bot](https://t.me/VPN4TV_Bot), with an MTProto proxy
   fallback for when Telegram itself is blocked
 - **Manual import** — subscription links, server links (vless/vmess/trojan/ss/
-  hy2/tuic/wg), Xray JSON, sing-box JSON, AmneziaVPN `vpn://`
+  hy2/tuic/wg), Xray JSON, sing-box JSON, AmneziaWG `awg://` (1.0 to 3.1), AmneziaVPN `vpn://`
 - **Server key links** — `vless://` and friends register as system link handlers
 - **Embedded bridges** — the profile carries xray / outline / wireproxy configs
   under a private key and the core starts them in-process
