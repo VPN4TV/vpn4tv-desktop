@@ -476,7 +476,20 @@ async function insertProfile(
   })();
   notifyChanged();
   reconfigureAutoUpdate();
+  followChosenKey(profile.id);
   return profile;
+}
+
+/**
+ * VPN4TV: a running tunnel goes over to the key just added, or to the one that
+ * takes the place of a deleted one, as it does to a key chosen by hand. It used
+ * to stay with the previous key until the next connect, while the window named
+ * the new one. Nobody waits for it: a start that fails shows by itself.
+ */
+function followChosenKey(id: string): void {
+  void reloadIfSelectedAndRunning(id).catch((error: unknown) => {
+    console.warn(`vpn4tv: the tunnel did not go over to the chosen key: ${errorMessage(error)}`);
+  });
 }
 
 async function importProfileData(
@@ -1547,6 +1560,7 @@ const handlers: Record<
   },
 
   async remove(id: string): Promise<void> {
+    let successor: string | null = null;
     await runProfileOperation(id, async () => {
       findProfile(id);
       const store = settingsDatabase();
@@ -1557,7 +1571,8 @@ const handlers: Record<
           const firstRow = store
             .prepare("SELECT id FROM profiles ORDER BY item_order ASC LIMIT 1")
             .get() as { id: string } | undefined;
-          writeSelectedProfileId(firstRow === undefined ? null : firstRow.id);
+          successor = firstRow === undefined ? null : firstRow.id;
+          writeSelectedProfileId(successor);
         }
       })();
       try {
@@ -1571,6 +1586,9 @@ const handlers: Record<
       notifyChanged();
       reconfigureAutoUpdate();
     });
+    if (successor !== null) {
+      followChosenKey(successor);
+    }
   },
 
   async reorder(ids: string[]): Promise<void> {
