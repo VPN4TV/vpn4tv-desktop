@@ -6,6 +6,10 @@
 export type Json = Record<string, unknown>;
 
 /** Tolerant base64 (standard or URL-safe, padded or not). */
+/** The DNS outside the tunnel when a profile names none. */
+export const DIRECT_DNS_FALLBACK = "9.9.9.9";
+export const DIRECT_DNS_FALLBACK_2 = "149.112.112.112";
+
 export const B64 = {
   decode(input: string): Buffer | null {
     const cleaned = input.trim().replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");

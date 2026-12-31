@@ -8,10 +8,17 @@
 // socks→loopback outbounds and the core starts the embedded bridge.
 
 import { domainToASCII } from "node:url";
-import { inflateSync } from "node:zlib";
 
 import {
+  amneziaVpnContent,
+  awgLinkConfig,
+  isAmneziaVpnLink,
+  isAwgLink,
+  looksLikeWgIni,
+} from "./amneziaLinks";
+import {
   B64,
+  DIRECT_DNS_FALLBACK,
   type Json,
   arr,
   bool,
@@ -54,8 +61,6 @@ export interface SubscriptionDns {
 export const SINGBOX_PASSTHROUGH_TAG = "__singbox_passthrough__";
 
 // Direct DNS defaults (Quad9 first — see the DnsProviders registry on mobile).
-const DIRECT_DNS_FALLBACK = "9.9.9.9";
-const DIRECT_DNS_FALLBACK_2 = "149.112.112.112";
 
 /** DNS carried by the last parsed Xray subscription; read by the generator. */
 export let lastDns: SubscriptionDns = {
@@ -212,6 +217,8 @@ function parseAnyLine(line: string): ProxyConfig | null {
   if (value.startsWith("ssconf://")) return parseOutlineDynamicKey(value);
   if (value.startsWith("naive+https://") || value.startsWith("naive+quic://")) return parseNaive(value);
   if (value.startsWith("wg://")) return parseWgUri(value);
+  if (isAwgLink(value)) return parseWgIni(awgLinkConfig(value) ?? "");
+  if (isAmneziaVpnLink(value)) return parseAmneziaVpn(value)[0] ?? null;
   if (value.startsWith("tt://")) return parseTrustTunnel(value);
   return null;
 }
@@ -296,9 +303,10 @@ function parseWholeSubscription(content: string): ProxyConfig[] {
   const source = decodeVpn4tvLink(content) ?? content;
   const trimmed = source.trim();
 
-  // AmneziaVPN vpn:// (base64url + 4-byte length + zlib JSON)
-  if (trimmed.startsWith("vpn://") || looksLikeAmneziaVpn(trimmed)) {
-    const parsed = parseAmneziaVpn(trimmed.startsWith("vpn://") ? trimmed.slice(6) : trimmed);
+  // AmneziaVPN vpn:// as the whole key. In a subscription, one line among others, it is read with
+  // them below: taken here it hid every server after it.
+  if (!/[\r\n]/u.test(trimmed) && (isAmneziaVpnLink(trimmed) || looksLikeAmneziaVpn(trimmed))) {
+    const parsed = parseAmneziaVpn(isAmneziaVpnLink(trimmed) ? trimmed : `vpn://${trimmed}`);
     if (parsed.length > 0) {
       return parsed;
     }
@@ -727,14 +735,6 @@ function parseVmess(uri: string): ProxyConfig | null {
 
 // ---- AmneziaWG ----
 
-function looksLikeWgIni(text: string): boolean {
-  const lower = text.toLowerCase();
-  if (!lower.includes("[interface]") || !lower.includes("privatekey")) {
-    return false;
-  }
-  return lower.includes("[peer]") || lower.includes("publickey");
-}
-
 function parseWgIni(ini: string): ProxyConfig | null {
   const endpoint = /^[ \t]*Endpoint[ \t]*=[ \t]*(\S+?):(\d+)[ \t]*$/im.exec(ini);
   if (!endpoint) {
@@ -814,7 +814,7 @@ function parseWgUri(uri: string): ProxyConfig | null {
   };
 }
 
-// AmneziaVPN vpn:// : base64url(4-byte big-endian length + zlib JSON)
+// The body of a vpn:// link pasted without its scheme.
 function looksLikeAmneziaVpn(text: string): boolean {
   if (text.includes("://") || text.length < 50) {
     return false;
@@ -825,73 +825,19 @@ function looksLikeAmneziaVpn(text: string): boolean {
   return text.startsWith("AAA");
 }
 
-function parseAmneziaVpn(body: string): ProxyConfig[] {
-  const bytes = B64.decode(body);
-  if (!bytes || bytes.length < 5) {
+function parseAmneziaVpn(uri: string): ProxyConfig[] {
+  const content = amneziaVpnContent(uri);
+  if (content === null) {
     return [];
   }
-  const expectedLength = bytes.readUInt32BE(0);
-  if (expectedLength <= 0 || expectedLength > 16 * 1024 * 1024) {
-    return [];
-  }
-  let inflated: Buffer;
-  try {
-    inflated = inflateSync(bytes.subarray(4));
-  } catch {
-    return [];
-  }
-  const root = parseJsonObject(inflated.toString("utf8"));
-  const containers = objArr(root, "containers");
-  if (!root || !containers || containers.length === 0) {
-    return [];
-  }
-  const dns1 = str(root, "dns1", DIRECT_DNS_FALLBACK);
-  const dns2 = str(root, "dns2", DIRECT_DNS_FALLBACK_2);
-  const description = str(root, "description") || str(root, "hostName", "AmneziaVPN");
-
-  // Prefer a wg/awg container with an embedded INI.
-  for (const container of containers) {
-    const wireguard = obj(container, "awg") ?? obj(container, "wg");
-    if (!wireguard) {
-      continue;
-    }
-    const lastConfigRaw = str(wireguard, "last_config");
-    if (lastConfigRaw.length === 0) {
-      continue;
-    }
-    const lastConfig = parseJsonObject(lastConfigRaw);
-    let ini = str(lastConfig, "config");
-    if (ini.length === 0) {
-      continue;
-    }
-    ini = ini.replace(/\$PRIMARY_DNS/g, dns1).replace(/\$SECONDARY_DNS/g, dns2);
-    const parsed = parseWgIni(`# ${description}\n${ini}`);
+  if ("config" in content) {
+    const parsed = parseWgIni(content.config);
     return parsed ? [parsed] : [];
   }
-
-  // Fallback: an amnezia-xray container carries a full Xray JSON.
-  for (const container of containers) {
-    const xray = obj(container, "xray");
-    if (!xray) {
-      continue;
-    }
-    const lastConfigRaw = str(xray, "last_config");
-    if (lastConfigRaw.length === 0) {
-      continue;
-    }
-    const xrayJson = parseJsonObject(lastConfigRaw);
-    if (!xrayJson) {
-      continue;
-    }
-    const results = parseXrayConfig(xrayJson);
-    if (results.length > 0) {
-      return results.map((config, index) => ({
-        ...config,
-        tag: index === 0 ? description : `${description} ${index + 1}`,
-      }));
-    }
-  }
-  return [];
+  return parseXrayConfig(content.xray).map((config, index) => ({
+    ...config,
+    tag: index === 0 ? content.name : `${content.name} ${index + 1}`,
+  }));
 }
 
 // ---- Xray JSON ----

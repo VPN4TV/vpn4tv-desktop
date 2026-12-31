@@ -24,7 +24,7 @@ const NO_LOG = "(no log: the VPN is off or the log is empty)";
 
 const secretLine =
   /"(password|uuid|private_key|pre_shared_key|secret|short_id|public_key|auth|token|psk|reserved|obfs-password|auth_str)"\s*:/i;
-const keyUri = /\b(vless|vmess|trojan|ss|ssr|ssconf|hy2|hysteria2?|tuic|naive\+https|tt|wg|awg|olcrtc|vpn4tv):\/\/\S+/gi;
+const keyUri = /\b(vless|vmess|trojan|ss|ssr|ssconf|hy2|hysteria2?|tuic|naive\+https|tt|wg|awg|amneziawg|vpn|olcrtc|vpn4tv):\/\/\S+/gi;
 const linkPath = /\b(https?:\/\/[^/\s"']+)[^\s"']*/gi;
 const uuid = /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g;
 // eslint-disable-next-line no-control-regex
