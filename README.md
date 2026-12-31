@@ -17,13 +17,12 @@ core comes from our fork [sing-box-xhttp](https://github.com/VPN4TV/sing-box-xht
 | Debian/Ubuntu (x64) | [vpn4tv-linux-latest.deb](https://bell.a4e.ar/vpn4tv-linux-latest.deb) |
 | Fedora/RHEL (x64) | [vpn4tv-linux-latest.rpm](https://bell.a4e.ar/vpn4tv-linux-latest.rpm) |
 
-The tunnel is created by a privileged service. The app installs it on first
-launch: Windows asks for UAC, macOS explains first and then asks for an
-administrator password, and the Linux packages install a systemd unit.
+The tunnel is created by a privileged service. On Windows the installer registers
+it (one UAC prompt during the installation), macOS explains first and then asks
+for an administrator password, and the Linux packages install a systemd unit.
 
-The macOS build is signed with a Developer ID and notarised. The Windows build
-carries a self-signed certificate — enough for the daemon's own integrity check,
-but SmartScreen still warns on first run (*More info → Run anyway*).
+The macOS build is signed with a Developer ID and notarised. The Windows installer
+and the program files are signed by VPN4TV LLC.
 
 ## Features
 

@@ -1,5 +1,5 @@
 productName: VPN4TV
-copyright: nekohasekai
+copyright: "© 2022 nekohasekai, © 2026 VPN4TV LLC"
 publish: null
 afterPack: scripts/afterPack.cjs
 afterSign: scripts/afterSign.cjs
@@ -46,6 +46,12 @@ extraResources:
     to: trayTemplate@2x.png
   - from: dashboard/public/licenses/NotoColorEmoji-OFL.txt
     to: licenses/NotoColorEmoji-OFL.txt
+  # VPN4TV: a silent installation shows no licence page, so the notice and the
+  # text of the GPL lie next to the application.
+  - from: LICENSE
+    to: licenses/VPN4TV-LICENSE.txt
+  - from: build/licenses/GPL-3.0.txt
+    to: licenses/GPL-3.0.txt
   - from: resources/icons/512x512.png
     to: icons/512x512.png
 fileAssociations:

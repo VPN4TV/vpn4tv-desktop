@@ -41,7 +41,6 @@ import {
   DNS_RU_SERVER,
   DNS_RU_TAG,
   DNS_RU_TYPE,
-  RU_DIRECT_LISTS_REVISION,
   RU_SUFFIXES,
   RU_VPN_EXCEPTIONS,
 } from "./russiaDirectLists.generated";
@@ -408,30 +407,6 @@ function allOf(...rules: Json[]): Json {
 
 function insertAt(array: unknown[], at: number, items: unknown[]): unknown[] {
   return [...array.slice(0, at), ...items, ...array.slice(at)];
-}
-
-/**
- * A config for a crash report: the inline rule-set data of "Russia direct"
- * (some 200 KB of names and addresses that help nobody reading a crash) gives
- * way to a note, so the report stays well under the receiver's limit. Anything
- * that does not parse goes as it is.
- */
-export function withoutRuleSetData(content: string): string {
-  const root = parseJsonObject(content);
-  const route = root === null ? null : asObject(root.route);
-  if (root === null || route === null || !Array.isArray(route.rule_set)) {
-    return content;
-  }
-  let changed = false;
-  route.rule_set = route.rule_set.map((entry) => {
-    const ruleSet = asObject(entry);
-    if (ruleSet === null || ruleSet.type !== "inline" || (ruleSet.tag !== GEOSITE_TAG && ruleSet.tag !== GEOIP_TAG)) {
-      return entry;
-    }
-    changed = true;
-    return { ...ruleSet, rules: `omitted: the data bundled with the app, lists ${RU_DIRECT_LISTS_REVISION}` };
-  });
-  return changed ? JSON.stringify(root, null, 2) : content;
 }
 
 /**

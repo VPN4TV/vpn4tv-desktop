@@ -126,6 +126,10 @@ FunctionEnd
 
 !macro customHeader
   !insertmacro MUI_LANGUAGE "Farsi"
+  ; For customCheckAppRunning: the template includes these only when there is no such macro, and
+  ; here the plugin folders are already set.
+  !include "getProcessInfo.nsh"
+  Var pid
 
   !ifndef BUILD_UNINSTALLER
     Function .onInstFailed
@@ -1723,6 +1727,21 @@ FunctionEnd
   DetailPrint "$(copyingApplicationFiles)"
 !macroend
 
+; VPN4TV: before it replaces or removes the files, the installer ends every process of the
+; installation folder. That took the service too, Windows saw a crash and started the service
+; again five seconds later, in the middle of the update or the removal: the tunnel came back,
+; the files were locked, the driver stayed. So the restart is switched off ("service install"
+; sets it again) and the service is stopped the way services are, before that check. What the
+; check needs, getProcessInfo.nsh and $pid, comes with customHeader.
+!macro customCheckAppRunning
+  nsExec::Exec '"$SYSDIR\sc.exe" failure sing-box-daemon reset= 0 actions= ""'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\net.exe" stop sing-box-daemon /y'
+  Pop $0
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  !insertmacro _CHECK_APP_RUNNING
+!macroend
+
 !macro customUnInstallCheck
   ${if} $R0 != 0
     DetailPrint "$(previousUninstallerFailed)"
@@ -1764,8 +1783,57 @@ FunctionEnd
   !insertmacro unregisterUrlScheme "tuic"
 !macroend
 
+; VPN4TV: the running app takes the same links for the user who opened it
+; (setAsDefaultProtocolClient), and the uninstaller left them pointing at nothing.
+; A link another program has taken since then stays.
+!macro unregisterUserUrlScheme SCHEME
+  ReadRegStr $R2 HKCU "Software\Classes\${SCHEME}\shell\open\command" ""
+  StrLen $R3 '"$INSTDIR\'
+  StrCpy $R4 $R2 $R3
+  ${if} $R4 == '"$INSTDIR\'
+    DeleteRegKey HKCU "Software\Classes\${SCHEME}"
+  ${endif}
+!macroend
+
+!macro unregisterVpn4tvUserSettings
+  Push $R2
+  Push $R3
+  Push $R4
+  !insertmacro unregisterUserUrlScheme "vpn4tv"
+  !insertmacro unregisterUserUrlScheme "sing-box"
+  !insertmacro unregisterUserUrlScheme "vless"
+  !insertmacro unregisterUserUrlScheme "vmess"
+  !insertmacro unregisterUserUrlScheme "trojan"
+  !insertmacro unregisterUserUrlScheme "ss"
+  !insertmacro unregisterUserUrlScheme "ssr"
+  !insertmacro unregisterUserUrlScheme "hysteria"
+  !insertmacro unregisterUserUrlScheme "hysteria2"
+  !insertmacro unregisterUserUrlScheme "hy2"
+  !insertmacro unregisterUserUrlScheme "tuic"
+  !insertmacro unregisterUserUrlScheme "wg"
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  ; The start at sign-in (loginItem.ts); without an ID set by the app Electron names the value
+  ; electron.app.<name>.
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "electron.app.VPN4TV"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "electron.app.VPN4TV"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
+  ClearErrors
+!macroend
+
+; electron-builder keeps a copy of the installer (116 MB) in the user's folder for its own
+; updater, which we do not use.
+!macro removeInstallerCopy
+  SetShellVarContext current
+  RMDir /r "$LOCALAPPDATA\vpn4tv-updater"
+  SetShellVarContext all
+!macroend
+
 !macro customInstall
   !insertmacro registerVpn4tvUrlSchemes
+  !insertmacro removeInstallerCopy
   !insertmacro daemonExecutable $0
   SetDetailsPrint both
   DetailPrint "$(registeringService)"
@@ -1779,7 +1847,7 @@ FunctionEnd
     DetailPrint "$(rollingBackInstallation)"
     StrCpy $2 -1
     ClearErrors
-    ExecWait '"$INSTDIR\${UNINSTALL_FILENAME}" /allusers /S' $2
+    ExecWait '"$INSTDIR\${UNINSTALL_FILENAME}" /allusers /S --keep-app-data' $2
     ${if} ${Errors}
       StrCpy $2 -1
     ${endif}
@@ -1806,7 +1874,7 @@ FunctionEnd
   ${endif}
   !insertmacro executeDataTransition "Commit"
   ${if} $1 != 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(dataMigrationCleanupFailed)"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(dataMigrationCleanupFailed)" /SD IDOK
   ${endif}
   StrCpy $4 0
   !insertmacro refreshDesktopShortcutIfPresent "$newDesktopLink" "$oldDesktopLink" $4
@@ -1932,6 +2000,17 @@ FunctionEnd
   ${ifNot} ${Errors}
     StrCpy $keepUninstallData ${BST_UNCHECKED}
   ${endif}
+  ; VPN4TV: a silent uninstall asks nothing and leaves nothing behind (the Microsoft Store
+  ; requires it). Two silent runs are not that: an installer that replaces a version passes
+  ; --updated, and one that takes a failed installation back passes --keep-app-data.
+  ${if} ${Silent}
+  ${andIfNot} ${isUpdated}
+    ClearErrors
+    ${GetOptions} $R0 "--keep-app-data" $R1
+    ${if} ${Errors}
+      StrCpy $keepUninstallData ${BST_UNCHECKED}
+    ${endif}
+  ${endif}
 !macroend
 
 !macro customUnInstall
@@ -1946,6 +2025,8 @@ FunctionEnd
         Abort "$(removeServiceFailed)"
       ${endif}
     ${endif}
+    !insertmacro unregisterVpn4tvUserSettings
+    !insertmacro removeInstallerCopy
     ${if} $keepUninstallData == ${BST_UNCHECKED}
       DetailPrint "$(removingData)"
       nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-preflight.ps1" -InstallationDirectory "$INSTDIR" -ApplicationDataDirectory "$applicationDataDirectory" -DaemonWorkingDirectory "$daemonDataDirectory" -InstallationID "$installationID" -AllowUnsafeInstallationDirectory -DeleteDataDirectories'
@@ -1960,7 +2041,10 @@ FunctionEnd
       ${endif}
       !insertmacro setInstallationLayoutRegistryView
       DeleteRegKey HKLM "${INSTALLATION_LAYOUT_REGISTRY_KEY}"
+      DeleteRegKey /ifempty HKLM "Software\SagerNet"
       !insertmacro restoreInstallerRegistryView
+      ; Empty by now: installer-preflight.ps1 moves the data through it.
+      RMDir "$APPDATA\sing-box-installer"
     ${endif}
   ${endIf}
 !macroend

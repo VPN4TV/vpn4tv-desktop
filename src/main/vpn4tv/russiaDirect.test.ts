@@ -19,7 +19,6 @@ import {
   parseNameList,
   russiaDirectNotOursReason,
   usableRuleSets,
-  withoutRuleSetData,
 } from "./russiaDirect";
 import {
   DNS_RU_SERVER,
@@ -519,22 +518,4 @@ test("the lists hold together", () => {
   assert.equal(new Set(RU_VPN_EXCEPTIONS).size, RU_VPN_EXCEPTIONS.length);
   assert.ok(RU_SUFFIXES.every((suffix) => !RU_VPN_EXCEPTIONS.includes(suffix)));
   assert.match(DNS_RU_SERVER, /^\d+\.\d+\.\d+\.\d+$/u);
-});
-
-test("a crash report's config snapshot goes without the rule-set data", () => {
-  const applied = applyRussiaDirect(MIXED, ON).content;
-  const trimmed = withoutRuleSetData(applied);
-  assert.ok(trimmed.length < applied.length / 5, `${trimmed.length} of ${applied.length}`);
-  const config = parse(trimmed);
-  assert.deepEqual(
-    config.route.rule_set.map((set: Json) => [set.tag, set.type, typeof set.rules]),
-    [
-      [GEOSITE_TAG, "inline", "string"],
-      [GEOIP_TAG, "inline", "string"],
-    ],
-  );
-  assert.ok(same(parse(applied).route.rules, config.route.rules));
-  for (const text of [MIXED, "not json", applyRussiaDirect(MIXED, { sets: null }).content]) {
-    assert.equal(withoutRuleSetData(text), text);
-  }
 });

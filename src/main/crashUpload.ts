@@ -5,12 +5,15 @@
 // Best effort throughout: a failed upload is retried on the next launch, and
 // nothing here may break startup.
 
+import { homedir } from "node:os";
+
 import { app } from "electron";
 
 import { Preference, parseBooleanPreference } from "./database";
 import * as reports from "./reports";
 import { minidumpUploadSection } from "./vpn4tv/crashDumps";
-import { withoutRuleSetData } from "./vpn4tv/russiaDirect";
+import { crashReportText } from "./vpn4tv/crashReportText";
+import { hwid } from "./vpn4tv";
 
 const RECEIVER_URL = "https://bell.a4e.ar/crash";
 const REQUEST_TIMEOUT_MILLISECONDS = 15_000;
@@ -78,6 +81,14 @@ export function uploadPendingCrashReports(): Promise<void> {
   return uploading;
 }
 
+function valueOrNull(read: () => string): string | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
 async function uploadPending(): Promise<void> {
   if (!enabledPreference.get()) {
     return;
@@ -96,14 +107,7 @@ async function uploadPending(): Promise<void> {
   for (const entry of pending) {
     try {
       const files = await reports.readCrashReport(entry.name);
-      let content = files
-        .filter((file) => !file.isBinary && file.content !== "")
-        .map((file) => {
-          // The "Russia direct" rule sets ride inline in the config snapshot.
-          const text = file.name === "configuration.json" ? withoutRuleSetData(file.content) : file.content;
-          return `===== ${file.name} =====\n${text}`;
-        })
-        .join("\n\n");
+      let content = crashReportText(files, valueOrNull(hwid), valueOrNull(homedir));
       // A native dump goes whole or not at all: bell decodes it.
       for (const file of files.filter((candidate) => candidate.isBinary)) {
         const bytes = reports.readCrashReportMinidump(entry.name, file.name);
