@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -175,6 +176,61 @@ function carriesAuthenticodeSignature(filePath: string): boolean {
     return false;
   }
   return file.readUInt32LE(certificateTable) !== 0 && file.readUInt32LE(certificateTable + 4) !== 0;
+}
+
+/**
+ * VPN4TV: NSIS's own libraries, which the installer unpacks into a temporary
+ * folder and loads there. They come unsigned, and electron-builder signs what
+ * goes into the application, not these. An installer meant for the Microsoft
+ * Store has every executable and library in it signed.
+ */
+const NSIS_LIBRARIES = [
+  "StdUtils.dll",
+  "System.dll",
+  "UAC.dll",
+  "WinShell.dll",
+  "nsDialogs.dll",
+  "nsExec.dll",
+  "nsis7z.dll",
+] as const;
+
+/**
+ * A copy of electron-builder's NSIS with those libraries signed, and the
+ * environment that makes electron-builder take it. A copy, because the original
+ * lies in a cache shared with every other project of this machine. It is kept
+ * between builds: a library that carries a signature is not signed again.
+ */
+async function stageSignedNsis(settings: ArtifactSigningSettings): Promise<NodeJS.ProcessEnv> {
+  const configuration = fs.readFileSync(path.join(repositoryRoot, "electron-builder.yml"), "utf-8");
+  const version = /^toolsets:\n(?:[ \t]+.*\n)*?[ \t]+nsis:[ \t]*"([^"]+)"/mu.exec(configuration)?.[1];
+  if (version === undefined) {
+    throw new Error("electron-builder.yml names no NSIS version");
+  }
+  const requireFromBuilder = createRequire(createRequire(import.meta.url).resolve("electron-builder"));
+  const toolset = requireFromBuilder("app-builder-lib/out/toolsets/windows") as {
+    getNsisPluginsPath(nsis: string): Promise<string>;
+  };
+  const originalDirectory = path.resolve(await toolset.getNsisPluginsPath(version), "..", "..");
+  const nsisDirectory = path.join(repositoryRoot, "bin", "windows", `nsis-${version}`);
+  if (!fs.existsSync(nsisDirectory)) {
+    const partialDirectory = `${nsisDirectory}.part`;
+    fs.rmSync(partialDirectory, { recursive: true, force: true });
+    fs.cpSync(originalDirectory, partialDirectory, { recursive: true });
+    fs.renameSync(partialDirectory, nsisDirectory);
+  }
+  for (const library of NSIS_LIBRARIES) {
+    const libraryPath = path.join(nsisDirectory, "windows", "Plugins", "x86-unicode", library);
+    if (!carriesAuthenticodeSignature(libraryPath)) {
+      await signWithArtifactSigning(settings, libraryPath);
+    }
+    if (!carriesAuthenticodeSignature(libraryPath)) {
+      throw new Error(`${library} of NSIS is still unsigned`);
+    }
+  }
+  return {
+    ELECTRON_BUILDER_NSIS_DIR: nsisDirectory,
+    ELECTRON_BUILDER_NSIS_RESOURCES_DIR: nsisDirectory,
+  };
 }
 
 function goEnvironment(): NodeJS.ProcessEnv {
@@ -737,9 +793,11 @@ async function packageWindows() {
       }
     }),
   );
+  const artifactSigning = readWindowsSigningConfiguration()?.artifactSigning;
   const buildEnvironment = {
     ...process.env,
     ELECTRON_BUILDER_DISABLE_BUILD_CACHE: "true",
+    ...(artifactSigning === undefined ? {} : await stageSignedNsis(artifactSigning)),
   };
   console.info(
     `[package] running electron-builder concurrently: ${selectedArchitectures.map((architecture) => architecture.artifactArchitecture).join(", ")}`,

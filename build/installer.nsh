@@ -870,7 +870,8 @@ FunctionEnd
     StrCpy $userIndependentApplicationData ${BST_UNCHECKED}
   ${endif}
   SetShellVarContext current
-  StrCpy $userApplicationDataDirectory "$APPDATA\sing-box"
+  ; VPN4TV: where the program keeps it (applicationPaths.ts).
+  StrCpy $userApplicationDataDirectory "$APPDATA\VPN4TV"
   SetShellVarContext all
   StrCpy $defaultInstallationDirectory $INSTDIR
   StrCpy $defaultApplicationDataDirectory $applicationDataDirectory
@@ -1755,8 +1756,14 @@ FunctionEnd
   WriteRegStr SHELL_CONTEXT "Software\\Classes\\${SCHEME}\\shell\\open\\command" "" '"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" "%1"'
 !macroend
 
+; VPN4TV: only while the link still opens this program; another one may have taken it since.
 !macro unregisterUrlScheme SCHEME
-  DeleteRegKey SHELL_CONTEXT "Software\\Classes\\${SCHEME}"
+  ReadRegStr $R2 SHELL_CONTEXT "Software\Classes\${SCHEME}\shell\open\command" ""
+  StrLen $R3 '"$INSTDIR\'
+  StrCpy $R4 $R2 $R3
+  ${if} $R4 == '"$INSTDIR\'
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\${SCHEME}"
+  ${endif}
 !macroend
 
 !macro registerVpn4tvUrlSchemes
@@ -1772,6 +1779,9 @@ FunctionEnd
 !macroend
 
 !macro unregisterVpn4tvUrlSchemes
+  Push $R2
+  Push $R3
+  Push $R4
   !insertmacro unregisterUrlScheme "vpn4tv"
   !insertmacro unregisterUrlScheme "sing-box"
   !insertmacro unregisterUrlScheme "vless"
@@ -1781,6 +1791,10 @@ FunctionEnd
   !insertmacro unregisterUrlScheme "hysteria2"
   !insertmacro unregisterUrlScheme "hy2"
   !insertmacro unregisterUrlScheme "tuic"
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  ClearErrors
 !macroend
 
 ; VPN4TV: the running app takes the same links for the user who opened it
@@ -2036,7 +2050,7 @@ FunctionEnd
       ${endif}
       ${if} $applicationDataDirectory == ""
         SetShellVarContext current
-        RMDir /r "$APPDATA\sing-box"
+        RMDir /r "$APPDATA\VPN4TV"
         SetShellVarContext all
       ${endif}
       !insertmacro setInstallationLayoutRegistryView

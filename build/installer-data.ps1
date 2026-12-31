@@ -266,7 +266,8 @@ function Get-WindowsProfiles() {
         $profilePath = [Environment]::ExpandEnvironmentVariables($profileImagePath)
         $profiles[$profileKey.PSChildName] = [PSCustomObject]@{
             UserID = $profileKey.PSChildName
-            DataPath = Join-Path $profilePath "AppData\Roaming\sing-box"
+            # VPN4TV: where the program keeps it (applicationPaths.ts).
+            DataPath = Join-Path $profilePath "AppData\Roaming\VPN4TV"
             LegacyDataPath = Join-Path $profilePath "AppData\Roaming\sing-box-for-desktop"
         }
     }
