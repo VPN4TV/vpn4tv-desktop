@@ -19,6 +19,7 @@ import {
   stripFakeDns,
 } from "./vpn4tv/dns";
 import { timePastTunnel } from "./vpn4tv/deviceTime";
+import { FakeAddresses } from "./vpn4tv/fakeAddresses";
 import { applyIPv6Support } from "./vpn4tv/ipv6";
 import {
   type OutlineKeyOutcome,
@@ -607,6 +608,7 @@ let startedThisSession = false;
  * on Android.
  */
 let fakeDnsAutoDisabled = false;
+const fakeAddresses = new FakeAddresses();
 
 /** The last DoH answers for the server names, between starts and runs. */
 const resolvedHostsStore: ResolvedHostsStore = {
@@ -843,7 +845,9 @@ async function startServiceNow(
         },
         () => daemonState.stopRequestedAt < startedAt,
       );
-    const handOver = async (configContent: string): Promise<void> => {
+    const handOver = async (given: string): Promise<void> => {
+      // VPN4TV: the addresses FakeDNS gave out before stay known (fakeAddresses.ts).
+      const configContent = fakeAddresses.forStart(given);
       const withWay = way === null ? null : applyPastTunnel(configContent, way);
       wayApplied = false;
       if (withWay !== null && withWay.applied) {
