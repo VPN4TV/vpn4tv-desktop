@@ -5,163 +5,135 @@
 
 export type Json = Record<string, unknown>;
 
-/** Tolerant base64 (standard or URL-safe, padded or not). */
 /** The DNS outside the tunnel when a profile names none. */
 export const DIRECT_DNS_FALLBACK = "9.9.9.9";
 export const DIRECT_DNS_FALLBACK_2 = "149.112.112.112";
 
-export const B64 = {
-  decode(input: string): Buffer | null {
-    const cleaned = input.trim().replace(/-/g, "+").replace(/_/g, "/").replace(/\s/g, "");
-    if (cleaned.length === 0) {
-      return null;
-    }
-    const padded = cleaned.padEnd(cleaned.length + ((4 - (cleaned.length % 4)) % 4), "=");
-    try {
-      const buffer = Buffer.from(padded, "base64");
-      // Buffer.from is famously forgiving: re-encoding must round-trip or the
-      // input was not base64 at all (e.g. a bare "vless://..." line).
-      if (buffer.length === 0) {
-        return null;
-      }
-      return buffer;
-    } catch {
-      return null;
-    }
-  },
+/**
+ * The text without what nobody sees at its ends: spaces, a file's byte order mark, and the zero-width signs that come
+ * along when a link is copied from a page. With one of them in front a server was lost.
+ */
+export function bare(text: string): string {
+  return text.replace(/^[\s\uFEFF\u200B-\u200F\u2060]+|[\s\uFEFF\u200B-\u200F\u2060]+$/gu, "");
+}
 
+export const B64 = {
+  /**
+   * The text inside base64 of either alphabet, padded or not, on one line or many. null for what is no base64; bytes
+   * that are no UTF-8 cost the characters they stand for, not the whole text.
+   */
   decodeToString(input: string): string | null {
-    const buffer = B64.decode(input);
-    if (!buffer) {
+    const plain = input.replace(/[\s\uFEFF\u200B-\u200F\u2060]/gu, "").replace(/-/gu, "+").replace(/_/gu, "/").replace(/=+$/u, "");
+    if (plain === "" || plain.length % 4 === 1 || /[^A-Za-z0-9+/]/u.test(plain)) {
       return null;
     }
-    const text = buffer.toString("utf8");
-    // Reject binary garbage: a decoded subscription is always printable text.
-    if (/[\u0000-\u0008\u000E-\u001F]/.test(text)) {
-      return null;
-    }
-    return text;
+    return Buffer.from(plain, "base64").toString("utf8");
   },
 };
 
+/**
+ * A server link taken apart: scheme://user@host:port/?query#name. Hand-rolled instead of using URL: proxy links carry
+ * raw UUIDs, base64 and passwords in the user part and non-ASCII in the name, which WHATWG URL mangles or rejects.
+ *
+ * The rules are the same in all our programs (Android ProxyLink, Apple ProxyURI), and the library of samples
+ * (vpn4tv-key-samples) holds them to it:
+ *  - "%D0%93" is decoded, a "%" that stands alone stays, a "+" is a plus everywhere;
+ *  - the user ends at the last "@" before the query;
+ *  - a port that is none (no number, 0, above 65535) is 443, `port` says 0 for it;
+ *  - several colons without brackets are an IPv6 address without a port;
+ *  - of a parameter given twice the first counts.
+ */
 export interface ParsedURI {
-  scheme: string;
-  userInfo?: string;
-  userInfoEncoded?: string;
-  host?: string;
+  /** The user part as it is written: naive and Shadowsocks cut it before they decode it. */
+  rawUser?: string;
+  user?: string;
+  /** The address, an IPv6 one without its brackets; empty when there is none. */
+  host: string;
+  /** The port, 0 for none. */
   port: number;
-  /** The port as written ("" when absent). Hysteria2 puts a port-hopping list
-   *  there ("8443,9443,20000-40000"), of which `port` is only the first number. */
+  /** The port as written. Hysteria2 puts a port-hopping list there ("8443,9443,20000-40000"). */
   portText: string;
-  fragment?: string;
+  /** What the link calls its server; the address when it says nothing. */
+  name: string;
   query: Record<string, string>;
 }
 
-/** Split "host:port" / "[v6]:port" — port is 0 when absent; portText is the
- *  port as written, up to any path ("" when absent). */
-export function splitHostPort(input: string): { host: string; port: number; portText: string } | null {
-  const value = input.trim();
-  if (value.length === 0) {
-    return null;
-  }
-  if (value.startsWith("[")) {
-    const end = value.indexOf("]");
-    if (end < 0) {
+/** host, host:port, [ipv6] and [ipv6]:port in two; the port stays text. null for an unclosed bracket. */
+export function hostAndPort(text: string): { host: string; portText: string } | null {
+  if (text.startsWith("[")) {
+    const close = text.indexOf("]");
+    if (close < 0) {
       return null;
     }
-    const host = value.slice(1, end);
-    const rest = value.slice(end + 1);
-    const port = rest.startsWith(":") ? Number.parseInt(rest.slice(1), 10) : 0;
-    const portText = rest.startsWith(":") ? rest.slice(1).split("/")[0] : "";
-    return { host, port: Number.isFinite(port) ? port : 0, portText };
+    const rest = text.slice(close + 1);
+    return { host: text.slice(1, close), portText: rest.startsWith(":") ? rest.slice(1) : "" };
   }
-  const colon = value.lastIndexOf(":");
-  if (colon < 0) {
-    return { host: value, port: 0, portText: "" };
+  const colon = text.indexOf(":");
+  if (colon < 0 || colon !== text.lastIndexOf(":")) {
+    return { host: text, portText: "" };
   }
-  const port = Number.parseInt(value.slice(colon + 1), 10);
-  if (!Number.isFinite(port)) {
-    return { host: value, port: 0, portText: "" };
-  }
-  return { host: value.slice(0, colon), port, portText: value.slice(colon + 1).split("/")[0] };
+  return { host: text.slice(0, colon), portText: text.slice(colon + 1) };
 }
 
-/**
- * Parse a proxy URI. Deliberately hand-rolled instead of using URL: proxy links
- * carry raw UUIDs / base64 in the user-info and non-ASCII in the fragment, which
- * WHATWG URL mangles or rejects.
- */
+/** 1…65535, or 0 for anything else. */
+export function portNumber(text: string): number {
+  const port = /^[0-9]{1,9}$/u.test(text) ? Number(text) : 0;
+  return port >= 1 && port <= 65535 ? port : 0;
+}
+
+/** Every run of "%XX" that is UTF-8, decoded; all the rest as it is written. */
+export function percentDecode(text: string): string {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/** A server's name. Some providers encode it twice. */
+export function decodeName(text: string): string {
+  return percentDecode(percentDecode(text));
+}
+
 export function parseProxyURI(uri: string): ParsedURI | null {
-  const schemeEnd = uri.indexOf("://");
-  if (schemeEnd <= 0) {
+  const start = uri.indexOf("://");
+  if (start <= 0) {
     return null;
   }
-  const scheme = uri.slice(0, schemeEnd);
-  let rest = uri.slice(schemeEnd + 3);
-
-  let fragment: string | undefined;
+  let rest = uri.slice(start + 3);
   const hash = rest.indexOf("#");
+  const fragment = hash < 0 ? "" : rest.slice(hash + 1);
   if (hash >= 0) {
-    fragment = safeDecode(rest.slice(hash + 1));
     rest = rest.slice(0, hash);
   }
-
-  const query: Record<string, string> = {};
-  const questionMark = rest.indexOf("?");
-  if (questionMark >= 0) {
-    for (const pair of rest.slice(questionMark + 1).split("&")) {
-      if (pair.length === 0) {
+  const query: Record<string, string> = Object.create(null) as Record<string, string>;
+  const mark = rest.indexOf("?");
+  if (mark >= 0) {
+    for (const pair of rest.slice(mark + 1).split("&")) {
+      if (pair === "") {
         continue;
       }
       const equals = pair.indexOf("=");
-      const key = equals < 0 ? pair : pair.slice(0, equals);
-      const value = equals < 0 ? "" : pair.slice(equals + 1);
-      query[safeDecode(key)] = safeDecode(value);
+      const key = percentDecode(equals < 0 ? pair : pair.slice(0, equals));
+      query[key] ??= equals < 0 ? "" : percentDecode(pair.slice(equals + 1));
     }
-    rest = rest.slice(0, questionMark);
+    rest = rest.slice(0, mark);
   }
-
-  let userInfoEncoded: string | undefined;
   const at = rest.lastIndexOf("@");
-  if (at >= 0) {
-    userInfoEncoded = rest.slice(0, at);
-    rest = rest.slice(at + 1);
-  }
-
-  while (rest.endsWith("/")) {
-    rest = rest.slice(0, -1);
-  }
-  const hostPort = splitHostPort(rest);
+  const rawUser = at < 0 ? undefined : rest.slice(0, at);
+  const address = hostAndPort(rest.slice(at + 1).split("/")[0]) ?? { host: "", portText: "" };
+  const host = percentDecode(address.host);
   return {
-    scheme,
-    userInfo: userInfoEncoded === undefined ? undefined : safeDecode(userInfoEncoded),
-    userInfoEncoded,
-    // Encoded like the rest of a link: «пример.рф» may stand as %D0%BF…, and Android's Uri decodes it as well.
-    host: hostPort === null ? undefined : decodedHost(hostPort.host),
-    port: hostPort?.port ?? 0,
-    portText: hostPort?.portText ?? "",
-    fragment: fragment && fragment.length > 0 ? fragment : undefined,
+    rawUser,
+    user: rawUser === undefined ? undefined : percentDecode(rawUser),
+    host,
+    port: portNumber(address.portText),
+    portText: address.portText,
+    name: decodeName(fragment) || host,
     query,
   };
-}
-
-function decodedHost(host: string): string {
-  if (!host.includes("%")) {
-    return host;
-  }
-  try {
-    return decodeURIComponent(host);
-  } catch {
-    return host;
-  }
-}
-
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value.replace(/\+/g, " "));
-  } catch {
-    return value;
-  }
 }
 
 // ---- typed accessors over parsed JSON (the Swift dictionary helpers) ----

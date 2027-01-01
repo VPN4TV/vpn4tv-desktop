@@ -21,14 +21,17 @@ import {
   DIRECT_DNS_FALLBACK,
   type Json,
   arr,
+  bare,
   bool,
+  decodeName,
+  hostAndPort,
   int,
   obj,
   objArr,
   parseJsonObject,
   parseProxyURI,
-  splitHostPort,
-  str,
+  percentDecode,
+  portNumber,
 } from "./support";
 
 export interface ProxyConfig {
@@ -62,6 +65,12 @@ export const SINGBOX_PASSTHROUGH_TAG = "__singbox_passthrough__";
 
 // Direct DNS defaults (Quad9 first — see the DnsProviders registry on mobile).
 
+/** The text under the key; a number there is a text too («"ps": 12»). fallback for a missing value and for a JSON null. */
+function text(source: Json | null | undefined, key: string, fallback = ""): string {
+  const value = source?.[key];
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : fallback;
+}
+
 /** DNS carried by the last parsed Xray subscription; read by the generator. */
 export let lastDns: SubscriptionDns = {
   remoteDns: "https://8.8.8.8/dns-query",
@@ -85,7 +94,48 @@ export function resetLastDns(): void {
 }
 
 // Transports sing-box handles natively; anything else goes through xray.
-const SINGBOX_TRANSPORTS = new Set(["tcp", "raw", "ws", "websocket", "grpc", "http", "h2", "httpupgrade", "quic"]);
+const SINGBOX_TRANSPORTS = new Set(["tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade", "quic"]);
+
+/** A transport's name as the rest of the parser knows it: lower case, "tcp" for none, "ws" for "websocket". */
+function transportName(name: string | undefined): string {
+  const low = bare(name ?? "").toLowerCase();
+  return low === "" ? "tcp" : low === "websocket" ? "ws" : low;
+}
+
+/** "h2,http/1.1" taken apart, undefined for none: an empty name in the list fails the whole TLS handshake. */
+function alpnList(list: string | undefined): string[] | undefined {
+  const names = (list ?? "").split(",").filter((name) => name !== "");
+  return names.length > 0 ? names : undefined;
+}
+
+/**
+ * The uTLS fingerprint names the core knows, lower case: the core's own (common/tls/utls_client.go,
+ * uTLSClientHelloID) and Xray's pinned names (xrayFingerprints there). A server whose fp is none of them is left out
+ * with a line in the log; another fingerprint is never put in its place. The same list as KNOWN_FINGERPRINTS in the
+ * Android app's ProxyParser.kt.
+ */
+const KNOWN_FINGERPRINTS = new Set(
+  `chrome chrome_psk chrome_psk_shuffle chrome_padding_psk_shuffle chrome_pq chrome_pq_psk chrome133 hellochrome_133
+  firefox hellofirefox_148 edge safari hellosafari_26_3 360 qq ios android random randomized hellofirefox_99
+  hellofirefox_102 hellofirefox_105 hellofirefox_120 hellochrome_83 hellochrome_87 hellochrome_96 hellochrome_100
+  hellochrome_102 hellochrome_106_shuffle hellochrome_120 hellochrome_131 helloios_13 helloios_14 helloedge_85
+  helloedge_106 hellosafari_16_0 hello360_11_0 helloqq_11_1 hellogolang hellorandomized hellorandomizedalpn
+  hellorandomizednoalpn hellofirefox_auto hellofirefox_55 hellofirefox_56 hellofirefox_63 hellofirefox_65
+  hellochrome_auto hellochrome_58 hellochrome_62 hellochrome_70 hellochrome_72 helloios_auto helloios_11_1
+  helloios_12_1 helloandroid_11_okhttp helloedge_auto hellosafari_auto hello360_auto hello360_7_5 helloqq_auto
+  hellochrome_100_psk hellochrome_112_psk_shuf hellochrome_114_padding_psk_shuf hellochrome_115_pq
+  hellochrome_115_pq_psk hellochrome_120_pq`.split(/\s+/u),
+);
+
+/** false for a server whose uTLS fingerprint the core does not know. An empty one is the core's own choice. */
+export function knownFingerprint(proxy: ProxyConfig): boolean {
+  const fingerprint = text(obj(obj(proxy.outbound, "tls"), "utls"), "fingerprint");
+  if (fingerprint === "" || KNOWN_FINGERPRINTS.has(fingerprint.toLowerCase())) {
+    return true;
+  }
+  console.warn(`vpn4tv: skipping '${proxy.tag}': uTLS fingerprint '${fingerprint}' is not supported`);
+  return false;
+}
 
 const BASE64_URL = /^[A-Za-z0-9_-]{43}$/;
 const SHORT_ID = /^([0-9a-fA-F]{2}){0,8}$/;
@@ -108,7 +158,7 @@ export function usableRealityKey(publicKey: string, shortId: string): boolean {
  * (REALITYConfig.Build): other providers' configs carry either.
  */
 export function xrayRealityPublicKey(settings: Json | null | undefined): string {
-  return str(settings, "password") || str(settings, "publicKey");
+  return text(settings, "password") || text(settings, "publicKey");
 }
 
 /** Whether the server's REALITY settings, its own or its Xray bridge's, are ones a start survives. */
@@ -116,10 +166,10 @@ export function usableReality(proxy: ProxyConfig): boolean {
   const own = obj(obj(proxy.outbound, "tls"), "reality");
   const stream = obj(proxy.xrayOutbound, "streamSettings");
   // Xray lowers the case of "security", and refuses REALITY without settings.
-  const bridged = str(stream, "security").toLowerCase() === "reality" ? (obj(stream, "realitySettings") ?? {}) : null;
+  const bridged = text(stream, "security").toLowerCase() === "reality" ? (obj(stream, "realitySettings") ?? {}) : null;
   const usable =
-    (own === null || !bool(own, "enabled") || usableRealityKey(str(own, "public_key"), str(own, "short_id"))) &&
-    (bridged === null || usableRealityKey(xrayRealityPublicKey(bridged), str(bridged, "shortId")));
+    (own === null || !bool(own, "enabled") || usableRealityKey(text(own, "public_key"), text(own, "short_id"))) &&
+    (bridged === null || usableRealityKey(xrayRealityPublicKey(bridged), text(bridged, "shortId")));
   if (!usable) {
     console.warn(`vpn4tv: skipping '${proxy.tag}': its REALITY key or short id is not one the core takes`);
   }
@@ -189,26 +239,16 @@ export function parseLine(line: string): ProxyConfig | null {
     console.warn(`vpn4tv: skipping a link that cannot be read: ${error instanceof Error ? error.name : "error"}`);
     return null;
   }
-  return proxy !== null && usableReality(proxy) ? proxy : null;
-}
-
-/**
- * decodeURIComponent that leaves a text with a stray "%" as it is written: it
- * throws on "50% off" in a server's name, and that ended the whole key.
- */
-function percentDecode(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
+  return proxy !== null && knownFingerprint(proxy) && usableReality(proxy) ? proxy : null;
 }
 
 function parseAnyLine(line: string): ProxyConfig | null {
-  const value = line.trim();
-  if (value.length === 0 || value.startsWith("#") || value.startsWith("//")) {
+  const written = bare(line);
+  if (written.length === 0 || written.startsWith("#") || written.startsWith("//")) {
     return null;
   }
+  // A scheme has no case: "Vless://" is what a phone's keyboard makes of it.
+  const value = written.replace(/^[^:]+:\/\//u, (scheme) => scheme.toLowerCase());
   if (value.startsWith("vless://")) return parseVless(value);
   if (value.startsWith("vmess://")) return parseVmess(value);
   if (value.startsWith("hysteria2://") || value.startsWith("hy2://")) return parseHysteria2(value);
@@ -272,36 +312,21 @@ function decodeLabel(fragment: string): string {
  * callers can fall through to the normal handling.
  */
 export function decodeVpn4tvLink(content: string): string | null {
-  const match = /^vpn4tv:\/\/(.+)$/isu.exec(content.trim());
-  if (match === null) {
-    return null;
-  }
-  const fragment = match[1].indexOf("#");
-  const payload = (fragment === -1 ? match[1] : match[1].slice(0, fragment)).trim();
-  if (payload === "") {
-    return null;
-  }
-  let decoded: string;
-  try {
-    decoded = Buffer.from(payload.replace(/-/gu, "+").replace(/_/gu, "/"), "base64").toString("utf-8");
-  } catch {
-    return null;
-  }
-  decoded = decoded.trim();
+  const match = /^vpn4tv:\/\/([^#]*)/iu.exec(bare(content));
+  const decoded = match === null ? undefined : B64.decodeToString(match[1])?.trim();
   // Base64 decoding never fails loudly, so check the result looks like content
   // we could actually use rather than accepting noise.
-  const usable = decoded.includes("://") || decoded.startsWith("{");
-  return usable ? decoded : null;
+  return decoded?.includes("://") || decoded?.startsWith("{") ? decoded : null;
 }
 
 export function parseSubscription(content: string): ProxyConfig[] {
-  return parseWholeSubscription(content).map(plainNames).filter(usableReality);
+  return parseWholeSubscription(content).map(plainNames).filter(knownFingerprint).filter(usableReality);
 }
 
 function parseWholeSubscription(content: string): ProxyConfig[] {
   // Our own link carries the real payload; everything below works on that.
   const source = decodeVpn4tvLink(content) ?? content;
-  const trimmed = source.trim();
+  const trimmed = bare(source);
 
   // AmneziaVPN vpn:// as the whole key. In a subscription, one line among others, it is read with
   // them below: taken here it hid every server after it.
@@ -323,7 +348,7 @@ function parseWholeSubscription(content: string): ProxyConfig[] {
     const json = parseJsonObject(trimmed);
     if (json && json.outbounds !== undefined) {
       const inbounds = objArr(json, "inbounds");
-      if (inbounds?.some((inbound) => str(inbound, "type") === "tun")) {
+      if (inbounds?.some((inbound) => text(inbound, "type") === "tun")) {
         // Already a native sing-box config — pass it through untouched.
         return [
           { tag: SINGBOX_PASSTHROUGH_TAG, type: "singbox", server: "", serverPort: 0, outbound: json },
@@ -334,8 +359,7 @@ function parseWholeSubscription(content: string): ProxyConfig[] {
   }
 
   // base64-wrapped subscription, else newline-separated URIs
-  const decoded = tryBase64Subscription(source) ?? source;
-  return decoded
+  return plainList(source)
     .split(/[\r\n]+/)
     .map(parseLine)
     .filter((config): config is ProxyConfig => config !== null);
@@ -363,19 +387,17 @@ function tryBase64Subscription(input: string): string | null {
 
 function parseVless(uri: string): ProxyConfig | null {
   const parsed = parseProxyURI(uri);
-  if (!parsed?.userInfo || !parsed.host) {
+  if (!parsed?.user || !parsed.host) {
     return null;
   }
-  const host = parsed.host;
-  const port = parsed.port > 0 ? parsed.port : 443;
-  const name = parsed.fragment ?? host;
-  const query = parsed.query;
+  const { host, name, query } = parsed;
+  const port = parsed.port || 443;
   const security = query.security ?? "";
   const sni = query.sni ?? host;
   const flow = query.flow ?? "";
   const fingerprint = query.fp ?? "chrome";
-  const alpn = query.alpn?.split(",");
-  const transportType = query.type ?? "tcp";
+  const alpn = alpnList(query.alpn);
+  const transportType = transportName(query.type);
 
   if (!SINGBOX_TRANSPORTS.has(transportType)) {
     // xhttp/splithttp and friends → xray bridge
@@ -387,7 +409,7 @@ function parseVless(uri: string): ProxyConfig | null {
       outbound: {},
       xrayOutbound: buildXrayVlessOutbound({
         tag: name,
-        uuid: parsed.userInfo,
+        uuid: parsed.user,
         host,
         port,
         security,
@@ -408,7 +430,7 @@ function parseVless(uri: string): ProxyConfig | null {
     tag: name,
     server: host,
     server_port: port,
-    uuid: parsed.userInfo,
+    uuid: parsed.user,
     packet_encoding: "xudp",
   };
   if (flow.length > 0) {
@@ -432,14 +454,13 @@ function parseVless(uri: string): ProxyConfig | null {
 // ---- HYSTERIA2 ----
 
 function parseHysteria2(uri: string): ProxyConfig | null {
-  const parsed = parseProxyURI(uri.replace("hy2://", "hysteria2://"));
-  if (!parsed?.userInfo || !parsed.host) {
+  const parsed = parseProxyURI(uri);
+  if (!parsed?.user || !parsed.host) {
     return null;
   }
-  const host = parsed.host;
+  const { host, name } = parsed;
   // No port, or a port part that does not parse, means 443.
   const ports = parseHysteria2Ports(parsed.portText) ?? { port: 443 };
-  const name = parsed.fragment ?? host;
   const tls: Json = { enabled: true, server_name: parsed.query.sni ?? host };
   if (parsed.query.insecure === "1") {
     tls.insecure = true;
@@ -452,7 +473,7 @@ function parseHysteria2(uri: string): ProxyConfig | null {
     ...(ports.serverPorts
       ? { server_ports: ports.serverPorts, hop_interval: "30s" }
       : { server_port: ports.port }),
-    password: parsed.userInfo,
+    password: parsed.user,
     tls,
   };
   const obfs = parsed.query.obfs ?? "";
@@ -500,32 +521,33 @@ function parseHysteria2Ports(text: string): { port: number; serverPorts?: string
 
 function parseTrojan(uri: string): ProxyConfig | null {
   const parsed = parseProxyURI(uri);
-  if (!parsed?.userInfo || !parsed.host) {
+  if (!parsed?.user || !parsed.host) {
     return null;
   }
-  const host = parsed.host;
-  const port = parsed.port > 0 ? parsed.port : 443;
-  const name = parsed.fragment ?? host;
-  const query = parsed.query;
+  const { host, name, query } = parsed;
+  const port = parsed.port || 443;
   const outbound: Json = {
     type: "trojan",
     tag: name,
     server: host,
     server_port: port,
-    password: parsed.userInfo,
+    password: parsed.user,
   };
   if ((query.security ?? "tls") !== "none") {
     const tls: Json = { enabled: true, server_name: query.sni ?? host };
-    const alpn = query.alpn?.split(",");
+    const alpn = alpnList(query.alpn);
     if (alpn) {
       tls.alpn = alpn;
     }
-    if ((query.fp ?? "").length > 0) {
+    if (query.security === "reality") {
+      tls.reality = { enabled: true, public_key: query.pbk ?? "", short_id: query.sid ?? "" };
+      tls.utls = { enabled: true, fingerprint: query.fp ?? "chrome" };
+    } else if (query.fp) {
       tls.utls = { enabled: true, fingerprint: query.fp };
     }
     outbound.tls = tls;
   }
-  putTransport(outbound, query.type ?? "tcp", query);
+  putTransport(outbound, transportName(query.type), query);
   return { tag: name, type: "trojan", server: host, serverPort: port, outbound };
 }
 
@@ -536,46 +558,37 @@ function parseTrojan(uri: string): ProxyConfig | null {
  * the profile and fetched at connect time, so a rotated server is picked up.
  */
 function parseOutlineDynamicKey(value: string): ProxyConfig | null {
-  const withoutFragment = value.split("#")[0];
-  const httpsUrl = "https://" + withoutFragment.slice("ssconf://".length);
-  let host: string;
-  try {
-    host = new URL(httpsUrl).hostname;
-  } catch {
+  const parsed = parseProxyURI(value);
+  if (!parsed?.host) {
     return null;
   }
-  if (host === "") {
-    return null;
-  }
-  const tag = percentDecode(value.split("#")[1] ?? "") || host;
   return {
-    tag,
+    tag: parsed.name,
     type: "shadowsocks",
-    server: host,
+    server: parsed.host,
     serverPort: 0,
     outbound: {},
-    outlineDynamicUrl: httpsUrl,
+    outlineDynamicUrl: `https://${value.split("#")[0].slice("ssconf://".length)}`,
   };
 }
 
 function parseNaive(uri: string): ProxyConfig | null {
   const isQuic = uri.startsWith("naive+quic://");
-  const parsed = parseProxyURI(uri.slice("naive+".length));
-  if (!parsed?.host || !parsed.userInfoEncoded) {
+  const parsed = parseProxyURI(uri);
+  if (!parsed?.host || !parsed.rawUser) {
     return null;
   }
-  const separator = parsed.userInfoEncoded.indexOf(":");
+  const separator = parsed.rawUser.indexOf(":");
   if (separator < 0) {
     return null;
   }
-  const username = percentDecode(parsed.userInfoEncoded.slice(0, separator));
-  const password = percentDecode(parsed.userInfoEncoded.slice(separator + 1));
+  const username = percentDecode(parsed.rawUser.slice(0, separator));
+  const password = percentDecode(parsed.rawUser.slice(separator + 1));
   if (username.length === 0 || password.length === 0) {
     return null;
   }
-  const host = parsed.host;
-  const port = parsed.port > 0 ? parsed.port : 443;
-  const name = parsed.fragment ?? host;
+  const { host, name } = parsed;
+  const port = parsed.port || 443;
   const outbound: Json = {
     type: "naive",
     tag: name,
@@ -591,9 +604,9 @@ function parseNaive(uri: string): ProxyConfig | null {
   // UDP inside the server's own connection, where the link says the server
   // takes it (uot=2, the version of sing-box's protocol). Without a word naive
   // carries TCP only (generator.ts carriesUdp).
-  const uot = Number(parsed.query.uot);
-  if (uot === 1 || uot === 2) {
-    outbound.udp_over_tcp = { enabled: true, version: uot };
+  const uot = parsed.query.uot;
+  if (uot === "1" || uot === "2") {
+    outbound.udp_over_tcp = { enabled: true, version: Number(uot) };
   }
   return { tag: name, type: "naive", server: host, serverPort: port, outbound };
 }
@@ -601,67 +614,37 @@ function parseNaive(uri: string): ProxyConfig | null {
 // ---- SHADOWSOCKS ----
 
 function parseShadowsocks(uri: string): ProxyConfig | null {
-  const withoutScheme = uri.slice("ss://".length);
-  const hash = withoutScheme.lastIndexOf("#");
-  const name = hash >= 0 ? percentDecode(withoutScheme.slice(hash + 1)) : "";
-  const mainPart = hash >= 0 ? withoutScheme.slice(0, hash) : withoutScheme;
-
-  let method = "";
-  let password = "";
-  let host = "";
-  let port = 443;
-  const ssParams: Record<string, string> = {};
-
-  const at = mainPart.lastIndexOf("@");
-  if (at >= 0) {
-    const userInfo = mainPart.slice(0, at);
-    let serverPart = mainPart.slice(at + 1);
-    const questionMark = serverPart.indexOf("?");
-    if (questionMark >= 0) {
-      for (const pair of serverPart.slice(questionMark + 1).split("&")) {
-        const equals = pair.indexOf("=");
-        const key = percentDecode(equals < 0 ? pair : pair.slice(0, equals));
-        ssParams[key] = equals < 0 ? "" : percentDecode(pair.slice(equals + 1));
-      }
-      serverPart = serverPart.slice(0, questionMark);
-    }
-    while (serverPart.endsWith("/")) {
-      serverPart = serverPart.slice(0, -1);
-    }
-    const decoded = B64.decodeToString(userInfo) ?? userInfo;
-    const colon = decoded.indexOf(":");
-    if (colon < 0) {
-      return null;
-    }
-    method = decoded.slice(0, colon);
-    password = decoded.slice(colon + 1);
-    const hostPort = splitHostPort(serverPart);
-    if (!hostPort) {
-      return null;
-    }
-    host = hostPort.host;
-    port = hostPort.port > 0 ? hostPort.port : 443;
-  } else {
-    const decoded = B64.decodeToString(mainPart);
-    if (!decoded) {
-      return null;
-    }
-    const atDecoded = decoded.lastIndexOf("@");
-    const colon = decoded.indexOf(":");
-    if (atDecoded < 0 || colon < 0) {
-      return null;
-    }
-    method = decoded.slice(0, colon);
-    password = decoded.slice(colon + 1, atDecoded);
-    const hostPort = splitHostPort(decoded.slice(atDecoded + 1));
-    if (!hostPort) {
-      return null;
-    }
-    host = hostPort.host;
-    port = hostPort.port > 0 ? hostPort.port : 443;
+  // ss://BASE64(method:password)@HOST:PORT/?params#NAME (SIP002), ss://method:password@HOST:PORT#NAME with both
+  // percent-encoded (SIP022, the 2022 ciphers), or the old ss://BASE64(method:password@HOST:PORT)#NAME
+  const parsed = parseProxyURI(uri);
+  if (parsed === null) {
+    return null;
   }
-
-  const tag = name.length > 0 ? name : host;
+  let account: string | null;
+  let { host, port } = parsed;
+  if (parsed.user !== undefined) {
+    // Base64 knows no ":", so one tells the plain form.
+    account = parsed.user.includes(":") ? parsed.user : B64.decodeToString(parsed.user);
+  } else {
+    const whole = B64.decodeToString(uri.slice("ss://".length).split("#")[0].split("?")[0]);
+    const at = whole?.lastIndexOf("@") ?? -1;
+    const address = at < 0 ? null : hostAndPort(whole!.slice(at + 1).split("/")[0]);
+    if (address === null) {
+      return null;
+    }
+    account = whole!.slice(0, at);
+    host = address.host;
+    port = portNumber(address.portText);
+  }
+  const colon = account?.indexOf(":") ?? -1;
+  if (account === null || colon < 0 || host === "") {
+    return null;
+  }
+  const method = account.slice(0, colon);
+  const password = account.slice(colon + 1);
+  port ||= 443;
+  const tag = parsed.name || host;
+  const ssParams = parsed.query;
   const isOutline = (ssParams.prefix ?? "").length > 0 || ssParams.outline === "1";
   if (isOutline) {
     // SIP002 prefix — only the Outline bridge implements it.
@@ -679,78 +662,82 @@ function parseShadowsocks(uri: string): ProxyConfig | null {
 // ---- VMESS ----
 
 function parseVmess(uri: string): ProxyConfig | null {
-  const decoded = B64.decodeToString(uri.slice("vmess://".length));
-  if (!decoded) {
-    return null;
-  }
-  const json = parseJsonObject(decoded);
+  // vmess://BASE64_JSON, by some with #NAME behind it
+  const [encoded, ...fragment] = uri.slice("vmess://".length).split("#");
+  const json = parseJsonObject(B64.decodeToString(encoded) ?? "");
   if (!json) {
     return null;
   }
-  const host = str(json, "add");
-  const uuid = str(json, "id");
+  const host = text(json, "add");
+  const uuid = text(json, "id");
   if (host.length === 0 || uuid.length === 0) {
     return null;
   }
-  const port = int(json, "port", 443);
-  const name = str(json, "ps", host);
-  const tlsMode = str(json, "tls");
+  const port = portNumber(String(json.port ?? "")) || 443;
+  const name = text(json, "ps") || decodeName(fragment.join("#")) || host;
+  const net = transportName(text(json, "net"));
+  const tlsMode = text(json, "tls");
   const outbound: Json = {
     type: "vmess",
     tag: name,
     server: host,
     server_port: port,
     uuid,
-    security: str(json, "scy", "auto"),
+    security: text(json, "scy") || "auto",
     alter_id: int(json, "aid", 0),
   };
   if (tlsMode === "tls") {
-    const tls: Json = { enabled: true, server_name: str(json, "sni", host) };
-    const alpn = str(json, "alpn");
-    if (alpn.length > 0) {
-      tls.alpn = alpn.split(",");
+    const tls: Json = { enabled: true, server_name: text(json, "sni", host) };
+    const alpn = alpnList(text(json, "alpn"));
+    if (alpn) {
+      tls.alpn = alpn;
     }
-    const fingerprint = str(json, "fp");
+    const fingerprint = text(json, "fp");
     if (fingerprint.length > 0) {
       tls.utls = { enabled: true, fingerprint };
     }
     outbound.tls = tls;
   }
   const params: Record<string, string> = {};
-  const path = str(json, "path");
+  const path = text(json, "path");
   if (path.length > 0) {
     params.path = path;
+    // v2rayN writes the service of gRPC into "path".
+    params.serviceName = path;
   }
-  const headerHost = str(json, "host");
+  const headerHost = text(json, "host");
   if (headerHost.length > 0) {
     params.host = headerHost;
   }
-  const headerType = str(json, "type");
-  if (headerType.length > 0 && headerType !== "none") {
-    params.headerType = headerType;
-  }
-  putTransport(outbound, str(json, "net", "tcp"), params);
+  putTransport(outbound, net, params);
   return { tag: name, type: "vmess", server: host, serverPort: port, outbound };
 }
 
 // ---- AmneziaWG ----
 
 function parseWgIni(ini: string): ProxyConfig | null {
-  const endpoint = /^[ \t]*Endpoint[ \t]*=[ \t]*(\S+?):(\d+)[ \t]*$/im.exec(ini);
+  // wg-quick allows a comment behind a value.
+  const endpoint = /^[ \t]*Endpoint[ \t]*=[ \t]*(\S+?):([0-9]+)[ \t]*(?:#.*)?$/im.exec(ini);
   if (!endpoint) {
     return null;
   }
-  const server = endpoint[1];
+  const server = plainAddress(endpoint[1]);
   const port = Number.parseInt(endpoint[2], 10);
   if (!Number.isFinite(port)) {
     return null;
   }
   let name = server;
-  const comment = /^[ \t]*#[ \t]*(.+?)[ \t]*$/m.exec(ini);
+  const comment = /^[ \t]*#[ \t]*(\S.*?)[ \t]*$/m.exec(ini);
   if (comment) {
-    name = comment[1].slice(0, 64);
+    // 64 characters, counted whole: a flag is two of JavaScript's halves each.
+    name = Array.from(comment[1]).slice(0, 64).join("");
   }
   return { tag: name, type: "wireguard", server, serverPort: port, outbound: {}, awgIni: ini };
+}
+
+/** An IPv6 address without the brackets somebody put it in. */
+function plainAddress(address: string): string {
+  return address.startsWith("[") && address.endsWith("]") ? address.slice(1, -1) : address;
 }
 
 function parseWgUri(uri: string): ProxyConfig | null {
@@ -764,30 +751,31 @@ function parseWgUri(uri: string): ProxyConfig | null {
   if (!privateKey || !peerPublicKey) {
     return null;
   }
-  const name = parsed.fragment ?? parsed.host;
-  const serverHost = query.server ?? parsed.host;
-  const serverPort = query.server_port
-    ? Number.parseInt(query.server_port, 10)
-    : parsed.port > 0
-      ? parsed.port
-      : 443;
-  const fakePackets = query.fake_packets?.split("-");
-  const fakePacketSizes = query.fake_packets_size?.split("-");
+  const name = parsed.name;
+  const serverHost = plainAddress(query.server || parsed.host);
+  const serverPort = portNumber(query.server_port ?? "") || parsed.port || 443;
+  // "min-max", both or none. An empty parameter is none as well: "Jc = " stops the bridge.
+  const pair = (value: string | undefined): string[] => {
+    const parts = (value ?? "").split("-");
+    return parts.length === 2 && !parts.includes("") ? parts : [];
+  };
+  const fakePackets = pair(query.fake_packets);
+  const fakePacketSizes = pair(query.fake_packets_size);
 
   const lines = [
     `# ${name}`,
     "[Interface]",
     `PrivateKey = ${privateKey}`,
-    `Address = ${query.local_address ?? "10.0.0.2/32"}`,
+    `Address = ${query.local_address || "10.0.0.2/32"}`,
     "DNS = 8.8.8.8, 8.8.4.4",
-    `MTU = ${query.mtu ?? "1420"}`,
+    `MTU = ${query.mtu || "1420"}`,
   ];
   const optional: Array<[string, string | undefined]> = [
     ["Jc", query.awg_jc],
-    ["Jmin", fakePackets?.length === 2 ? fakePackets[0] : undefined],
-    ["Jmax", fakePackets?.length === 2 ? fakePackets[1] : undefined],
-    ["S1", fakePacketSizes?.length === 2 ? fakePacketSizes[0] : undefined],
-    ["S2", fakePacketSizes?.length === 2 ? fakePacketSizes[1] : undefined],
+    ["Jmin", fakePackets[0]],
+    ["Jmax", fakePackets[1]],
+    ["S1", fakePacketSizes[0]],
+    ["S2", fakePacketSizes[1]],
     ["H1", query.awg_h1],
     ["H2", query.awg_h2],
     ["H3", query.awg_h3],
@@ -802,7 +790,7 @@ function parseWgUri(uri: string): ProxyConfig | null {
   if (query.pre_shared_key && query.pre_shared_key.length > 0) {
     lines.push(`PresharedKey = ${query.pre_shared_key}`);
   }
-  lines.push("AllowedIPs = 0.0.0.0/0, ::/0", `Endpoint = ${serverHost}:${serverPort}`, "PersistentKeepalive = 25", "");
+  lines.push("AllowedIPs = 0.0.0.0/0, ::/0", `Endpoint = ${serverHost.includes(":") ? `[${serverHost}]` : serverHost}:${serverPort}`, "PersistentKeepalive = 25", "");
 
   return {
     tag: name,
@@ -842,6 +830,18 @@ function parseAmneziaVpn(uri: string): ProxyConfig[] {
 
 // ---- Xray JSON ----
 
+/**
+ * A DoH address the config takes as it is, with the usual port and path. The generator keeps the host alone, so one on
+ * a port or path of its own never answered; ours, through the tunnel as well, does. As Android PLAIN_DOH.
+ */
+const PLAIN_DOH = /^https(?:\+local)?:\/\/([^/:?#[\]]+)(?::443)?(?:\/(?:dns-query\/?)?)?$/u;
+
+/** The port of a server in Xray's JSON, a number or a text with one; 443 for anything that is no port. */
+function xrayPort(server: Json | null | undefined): number {
+  const port = int(server, "port", 443);
+  return port >= 1 && port <= 65535 ? port : 443;
+}
+
 function parseXrayConfig(config: Json): ProxyConfig[] {
   const outbounds = objArr(config, "outbounds");
   if (!outbounds) {
@@ -854,8 +854,9 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
     let remoteDns = "https://8.8.8.8/dns-query";
     let directDns = DIRECT_DNS_FALLBACK;
     for (const server of dnsServers) {
-      if (typeof server === "string" && (server.startsWith("https://") || server.startsWith("https+local://"))) {
-        remoteDns = server.replace("https+local://", "https://");
+      const host = typeof server === "string" ? PLAIN_DOH.exec(server)?.[1] : undefined;
+      if (host !== undefined) {
+        remoteDns = `https://${host}/dns-query`;
         break;
       }
     }
@@ -869,8 +870,8 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
   }
 
   for (const outbound of outbounds) {
-    const protocol = str(outbound, "protocol");
-    const tag = str(outbound, "tag", protocol);
+    const protocol = text(outbound, "protocol");
+    const tag = text(outbound, "tag") || protocol;
     const settings = obj(outbound, "settings");
     if (!settings) {
       continue;
@@ -878,13 +879,13 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
     const stream = obj(outbound, "streamSettings");
 
     if (stream) {
-      const network = str(stream, "network", "tcp");
+      const network = transportName(text(stream, "network"));
       if (!SINGBOX_TRANSPORTS.has(network)) {
         const server = extractXrayServer(outbound);
         if (!server) {
           continue;
         }
-        const xhttpPath = str(obj(stream, "xhttpSettings"), "path");
+        const xhttpPath = text(obj(stream, "xhttpSettings"), "path");
         if (!isXrayUrlSafe(server, xhttpPath)) {
           continue;
         }
@@ -908,17 +909,17 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
         if (!vnext || !user) {
           continue;
         }
-        const server = str(vnext, "address");
-        const port = int(vnext, "port", 443);
-        const singbox: Json = { type: protocol, tag, server, server_port: port, uuid: str(user, "id") };
+        const server = plainAddress(text(vnext, "address"));
+        const port = xrayPort(vnext);
+        const singbox: Json = { type: protocol, tag, server, server_port: port, uuid: text(user, "id") };
         if (protocol === "vless") {
-          const flow = str(user, "flow");
+          const flow = text(user, "flow");
           if (flow.length > 0) {
             singbox.flow = coreFlow(flow);
           }
           singbox.packet_encoding = "xudp";
         } else {
-          singbox.security = str(user, "security", "auto");
+          singbox.security = text(user, "security") || "auto";
           singbox.alter_id = int(user, "alterId", 0);
         }
         if (stream) {
@@ -933,14 +934,14 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
         if (!server) {
           continue;
         }
-        const address = str(server, "address");
-        const port = int(server, "port", 443);
+        const address = plainAddress(text(server, "address"));
+        const port = xrayPort(server);
         const singbox: Json = {
           type: "trojan",
           tag,
           server: address,
           server_port: port,
-          password: str(server, "password"),
+          password: text(server, "password"),
         };
         if (stream) {
           putXrayTls(singbox, stream);
@@ -954,8 +955,8 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
         if (!server) {
           continue;
         }
-        const address = str(server, "address");
-        const port = int(server, "port", 443);
+        const address = plainAddress(text(server, "address"));
+        const port = xrayPort(server);
         results.push({
           tag,
           type: "shadowsocks",
@@ -966,8 +967,8 @@ function parseXrayConfig(config: Json): ProxyConfig[] {
             tag,
             server: address,
             server_port: port,
-            method: str(server, "method"),
-            password: str(server, "password"),
+            method: text(server, "method"),
+            password: text(server, "password"),
           },
         });
         break;
@@ -996,7 +997,9 @@ interface XrayVlessInput {
 }
 
 function buildXrayVlessOutbound(input: XrayVlessInput): Json {
-  const user: Json = { id: input.uuid, encryption: "none" };
+  // Xray's own encryption of VLESS; other words ("auto") it refuses, and the server works without.
+  const encryption = input.query.encryption ?? "";
+  const user: Json = { id: input.uuid, encryption: encryption.startsWith("mlkem768x25519plus.") ? encryption : "none" };
   if (input.flow.length > 0) {
     user.flow = input.flow;
   }
@@ -1050,14 +1053,13 @@ function buildXrayVlessOutbound(input: XrayVlessInput): Json {
 function extractXrayServer(outbound: Json): string | null {
   const settings = obj(outbound, "settings");
   const entry = objArr(settings, "vnext")?.[0] ?? objArr(settings, "servers")?.[0];
-  const address = str(entry, "address");
-  return address.length > 0 ? address : null;
+  return plainAddress(text(entry, "address")) || null;
 }
 
 function extractXrayPort(outbound: Json): number {
   const settings = obj(outbound, "settings");
   const entry = objArr(settings, "vnext")?.[0] ?? objArr(settings, "servers")?.[0];
-  return entry ? int(entry, "port", 443) : 443;
+  return xrayPort(entry);
 }
 
 function isXrayUrlSafe(host: string, path: string): boolean {
@@ -1072,14 +1074,15 @@ function isXrayUrlSafe(host: string, path: string): boolean {
 }
 
 function putXrayTls(target: Json, stream: Json): void {
-  switch (str(stream, "security")) {
+  // Xray takes the word in any case.
+  switch (text(stream, "security").toLowerCase()) {
     case "tls": {
       const settings = obj(stream, "tlsSettings") ?? {};
-      const tls: Json = { enabled: true, server_name: str(settings, "serverName") };
+      const tls: Json = { enabled: true, server_name: text(settings, "serverName") };
       if (bool(settings, "allowInsecure")) {
         tls.insecure = true;
       }
-      const fingerprint = str(settings, "fingerprint");
+      const fingerprint = text(settings, "fingerprint");
       if (fingerprint.length > 0) {
         tls.utls = { enabled: true, fingerprint };
       }
@@ -1094,9 +1097,9 @@ function putXrayTls(target: Json, stream: Json): void {
       const settings = obj(stream, "realitySettings") ?? {};
       target.tls = {
         enabled: true,
-        server_name: str(settings, "serverName"),
-        reality: { enabled: true, public_key: xrayRealityPublicKey(settings), short_id: str(settings, "shortId") },
-        utls: { enabled: true, fingerprint: str(settings, "fingerprint", "chrome") },
+        server_name: text(settings, "serverName"),
+        reality: { enabled: true, public_key: xrayRealityPublicKey(settings), short_id: text(settings, "shortId") },
+        utls: { enabled: true, fingerprint: text(settings, "fingerprint", "chrome") },
       };
       break;
     }
@@ -1106,16 +1109,17 @@ function putXrayTls(target: Json, stream: Json): void {
 }
 
 function putXrayTransport(target: Json, stream: Json): void {
-  switch (str(stream, "network", "tcp")) {
+  switch (transportName(text(stream, "network"))) {
     case "ws": {
       const settings = obj(stream, "wsSettings");
       if (!settings) return;
       const transport: Json = { type: "ws" };
-      const path = str(settings, "path");
+      const path = text(settings, "path");
       if (path.length > 0) {
         transport.path = path;
       }
-      const headerHost = str(obj(settings, "headers"), "Host");
+      // "host" is Xray's newer place for it and wins over the header, as in Xray itself.
+      const headerHost = text(settings, "host") || text(obj(settings, "headers"), "Host");
       if (headerHost.length > 0) {
         transport.headers = { Host: headerHost };
       }
@@ -1126,7 +1130,7 @@ function putXrayTransport(target: Json, stream: Json): void {
       const settings = obj(stream, "grpcSettings");
       if (!settings) return;
       const transport: Json = { type: "grpc" };
-      const serviceName = str(settings, "serviceName");
+      const serviceName = text(settings, "serviceName");
       if (serviceName.length > 0) {
         transport.service_name = serviceName;
       }
@@ -1140,7 +1144,7 @@ function putXrayTransport(target: Json, stream: Json): void {
       if (!settings) return;
       const transport: Json = { type: "xhttp" };
       for (const key of ["path", "host", "mode"] as const) {
-        const value = str(settings, key);
+        const value = text(settings, key);
         if (value.length > 0) {
           transport[key] = value;
         }
@@ -1153,7 +1157,7 @@ function putXrayTransport(target: Json, stream: Json): void {
       if (!settings) return;
       const transport: Json = { type: "httpupgrade" };
       for (const key of ["path", "host"] as const) {
-        const value = str(settings, key);
+        const value = text(settings, key);
         if (value.length > 0) {
           transport[key] = value;
         }
@@ -1161,11 +1165,12 @@ function putXrayTransport(target: Json, stream: Json): void {
       target.transport = transport;
       break;
     }
-    case "h2": {
+    case "h2":
+    case "http": {
       const settings = obj(stream, "httpSettings");
       if (!settings) return;
       const transport: Json = { type: "http" };
-      const path = str(settings, "path");
+      const path = text(settings, "path");
       if (path.length > 0) {
         transport.path = path;
       }
