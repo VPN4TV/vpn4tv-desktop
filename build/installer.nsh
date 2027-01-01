@@ -437,23 +437,12 @@ FunctionEnd
   LangString copyingApplicationFiles ${LANG_FARSI} "در حال کپی فایل‌های برنامهٔ VPN4TV..."
   LangString copyingApplicationFiles ${LANG_RUSSIAN} "Копирование файлов приложения VPN4TV..."
 
-  LangString rollingBackInstallation ${LANG_ENGLISH} "The service setup failed. Removing the installed application..."
-  LangString rollingBackInstallation ${LANG_SIMPCHINESE} "守护进程设置失败，正在移除已安装的应用程序..."
-  LangString rollingBackInstallation ${LANG_TRADCHINESE} "守護程序設定失敗，正在移除已安裝的應用程式..."
-  LangString rollingBackInstallation ${LANG_FARSI} "راه‌اندازی سرویس ناموفق بود. برنامهٔ نصب‌شده در حال حذف است..."
-  LangString rollingBackInstallation ${LANG_RUSSIAN} "Не удалось настроить службу. Удаление установленного приложения..."
 
-  LangString registerServiceFailedRolledBack ${LANG_ENGLISH} "Failed to register the VPN4TV service (code $1). The installed application was removed.$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRolledBack ${LANG_SIMPCHINESE} "无法注册 VPN4TV 守护进程（代码 $1）。已移除安装的应用程序。$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRolledBack ${LANG_TRADCHINESE} "無法註冊 VPN4TV 守護程序（代碼 $1）。已移除安裝的應用程式。$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRolledBack ${LANG_FARSI} "ثبت سرویس VPN4TV ناموفق بود (کد $1). برنامهٔ نصب‌شده حذف شد.$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRolledBack ${LANG_RUSSIAN} "Не удалось зарегистрировать службу VPN4TV (код $1). Установленное приложение удалено.$\r$\n$\r$\n$3"
-
-  LangString registerServiceFailedRollbackFailed ${LANG_ENGLISH} "Failed to register the VPN4TV service (code $1), and automatic removal failed (code $2).$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRollbackFailed ${LANG_SIMPCHINESE} "无法注册 VPN4TV 守护进程（代码 $1），且自动移除失败（代码 $2）。$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRollbackFailed ${LANG_TRADCHINESE} "無法註冊 VPN4TV 守護程序（代碼 $1），且自動移除失敗（代碼 $2）。$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRollbackFailed ${LANG_FARSI} "ثبت سرویس VPN4TV ناموفق بود (کد $1) و حذف خودکار نیز ناموفق بود (کد $2).$\r$\n$\r$\n$3"
-  LangString registerServiceFailedRollbackFailed ${LANG_RUSSIAN} "Не удалось зарегистрировать службу VPN4TV (код $1), а автоматическое удаление завершилось ошибкой (код $2).$\r$\n$\r$\n$3"
+  LangString serviceNotStarted ${LANG_ENGLISH} "VPN4TV is installed, but its service did not start (code $1). Open VPN4TV: it will offer to repair the service.$\r$\n$\r$\n$3"
+  LangString serviceNotStarted ${LANG_SIMPCHINESE} "VPN4TV 已安装，但其服务未能启动（代码 $1）。请打开 VPN4TV，它会提示您修复服务。$\r$\n$\r$\n$3"
+  LangString serviceNotStarted ${LANG_TRADCHINESE} "VPN4TV 已安裝，但其服務未能啟動（代碼 $1）。請開啟 VPN4TV，它會提示您修復服務。$\r$\n$\r$\n$3"
+  LangString serviceNotStarted ${LANG_FARSI} "VPN4TV نصب شد، اما سرویس آن راه‌اندازی نشد (کد $1). VPN4TV را باز کنید: تعمیر سرویس را پیشنهاد می‌کند.$\r$\n$\r$\n$3"
+  LangString serviceNotStarted ${LANG_RUSSIAN} "VPN4TV установлена, но её служба не запустилась (код $1). Откройте VPN4TV: программа предложит восстановить службу.$\r$\n$\r$\n$3"
 
   LangString unsafeInstallationDirectory ${LANG_ENGLISH} "The installation directory contains a reparse point or is not a normal directory:$\r$\n$INSTDIR"
   LangString unsafeInstallationDirectory ${LANG_SIMPCHINESE} "安装目录包含重解析点或不是普通目录：$\r$\n$INSTDIR"
@@ -1857,21 +1846,12 @@ FunctionEnd
     !insertmacro executeDaemonServiceCommand "install" "" $1 $3
   ${endif}
   ${if} $1 != 0
-    StrCpy $5 $1
-    DetailPrint "$(rollingBackInstallation)"
-    StrCpy $2 -1
-    ClearErrors
-    ExecWait '"$INSTDIR\${UNINSTALL_FILENAME}" /allusers /S --keep-app-data' $2
-    ${if} ${Errors}
-      StrCpy $2 -1
-    ${endif}
-    !insertmacro executeDataTransition "Rollback"
-    StrCpy $1 $5
-    ${if} $2 == 0
-      Abort "$(registerServiceFailedRolledBack)"
-    ${else}
-      Abort "$(registerServiceFailedRollbackFailed)"
-    ${endif}
+    ; VPN4TV: the program stays. Upstream took it away here, and in an update the previous version
+    ; is gone by now: a service that did not start in half a minute, on a slow computer or under
+    ; an antivirus that reads the new files first, left nothing on the disk. The program offers
+    ; to repair its service by itself (repair.ts) and can send a report; removed, it can do neither.
+    DetailPrint "$(serviceNotStarted)"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(serviceNotStarted)" /SD IDOK
   ${endif}
   !insertmacro setInstallationLayoutRegistryView
   WriteRegDWORD HKLM "${INSTALLATION_LAYOUT_REGISTRY_KEY}" "LayoutVersion" 2
