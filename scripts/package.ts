@@ -960,6 +960,21 @@ function applyMacSigningConfiguration() {
   }
 }
 
+/**
+ * VPN4TV: VPN4TV_MAC_DAEMONS=<folder with arm64/ and x64/>, the daemons of an
+ * earlier release, for a version that changes nothing in the core: they are
+ * taken only if they are of the very commit the core stands at.
+ */
+function takeMacDaemon(sourcePath: string, outputPath: string) {
+  const commit = spawnSync("git", ["rev-parse", "--short=9", "HEAD"], { cwd: singBoxDirectory, encoding: "utf-8" }).stdout.trim();
+  if (commit === "" || !fs.readFileSync(sourcePath).includes(`-${commit}`)) {
+    throw new Error(`${sourcePath} is not of the core's commit ${commit}`);
+  }
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.copyFileSync(sourcePath, outputPath);
+  fs.chmodSync(outputPath, 0o755);
+}
+
 async function packageMac() {
   const requestedArchitectures = new Set(packageArguments);
   const supported = new Set<string>(macArchitectures.map((entry) => entry.artifactArchitecture));
@@ -995,11 +1010,12 @@ async function packageMac() {
   }
   buildApplication();
   for (const architecture of selected) {
-    await buildBoxdd(
-      "darwin",
-      architecture.goArchitecture,
-      path.join(repositoryRoot, "bin", "darwin", "sing-box-daemon"),
-    );
+    const daemonPath = path.join(repositoryRoot, "bin", "darwin", "sing-box-daemon");
+    if (process.env.VPN4TV_MAC_DAEMONS) {
+      takeMacDaemon(path.join(process.env.VPN4TV_MAC_DAEMONS, architecture.artifactArchitecture, "sing-box-daemon"), daemonPath);
+    } else {
+      await buildBoxdd("darwin", architecture.goArchitecture, daemonPath);
+    }
     await stageTrustTunnelClient(
       "darwin",
       architecture.goArchitecture,

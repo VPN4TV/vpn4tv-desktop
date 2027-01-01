@@ -22,6 +22,7 @@ import { registerCore } from "./core";
 import { settingsDatabase } from "./database";
 import { developmentRendererURL, developmentSwitchValue } from "./development";
 import { hasLoginItemArgument, migrateLoginItem, wasOpenedAtLogin } from "./loginItem";
+import { registerMacMove } from "./macMove";
 import { registerPreferences } from "./preferences";
 import { registerOpenConnectBrowser } from "./openConnectBrowser";
 import { registerProfileEditorWindows } from "./profileEditorWindows";
@@ -501,5 +502,6 @@ if (!singleInstanceLock) {
       handleProfileFile(profileFile);
     }
     void runStartupUpdateCheck(() => sendWhenLoaded(UPDATES_PRESENT, null));
+    registerMacMove(() => mainWindow);
   });
 }
