@@ -775,6 +775,7 @@ async function startServiceNow(
   if (desktopService === null) {
     throw new Error("daemon is not available");
   }
+  const begunAt = Date.now();
   startedThisSession = true;
   serviceStartRunning = true;
   // Whatever runs after this start is this start's config.
@@ -879,6 +880,13 @@ async function startServiceNow(
       }
       await startWithoutRefused(configContent);
     };
+    // VPN4TV: stopped by the user while the keys and the names were looked up
+    // (seconds, and a reload in the background leaves the Disconnect button
+    // where it is): a start handed over now would bring the VPN back.
+    if (daemonState.stopRequestedAt >= begunAt) {
+      console.info("vpn4tv: disconnected during the preparation of a start: not started");
+      return;
+    }
     const daemonWasUp = daemonState.connection.phase === "connected";
     russiaDirect.armForStart(prepared);
     let ran = prepared;
