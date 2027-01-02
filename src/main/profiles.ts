@@ -54,6 +54,7 @@ import {
 import { startSkippingRefused } from "./vpn4tv/outboundSkip";
 import { type PlannedKey, RefreshPlan } from "./vpn4tv/refreshPlan";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
+import { StartCancelled, StartWait } from "./vpn4tv/startWait";
 import {
   allThroughVpnEnabled,
   autoConnectEnabled,
@@ -764,6 +765,8 @@ async function startServiceNow(
   serviceStartRunning = true;
   // Whatever runs after this start is this start's config.
   russiaDirect.repairPending = false;
+  // VPN4TV: a stop asked for meanwhile does not wait for the network (startWait.ts).
+  const wait = new StartWait(daemonState, "stop-requested");
   try {
     // VPN4TV: Outline dynamic keys are meant to be fetched by the client before
     // connecting — the provider rotates servers behind them. The resolved key is
@@ -771,7 +774,7 @@ async function startServiceNow(
     const outlineSession = ++outlineKeySession;
     let outlineOutcomes: OutlineKeyOutcome[] = [];
     if (hasDynamicOutlineKeys(content)) {
-      const resolution = await resolveDynamicOutlineKeys(content);
+      const resolution = await wait.for(resolveDynamicOutlineKeys(content));
       outlineOutcomes = resolution.outcomes;
       if (resolution.content !== content) {
         content = resolution.content;
@@ -802,9 +805,10 @@ async function startServiceNow(
     if (request.newSession === true) {
       fakeDnsAutoDisabled = false;
     }
-    const probed = probeDns();
-    const pinned = preResolveHosts(serverHosts(content), resolvedHostsStore);
-    let transformed = injectResolvedHosts(injectProbedDns(content, await probed), await pinned);
+    const [probed, pinned] = await wait.for(
+      Promise.all([probeDns(), preResolveHosts(serverHosts(content), resolvedHostsStore)]),
+    );
+    let transformed = injectResolvedHosts(injectProbedDns(content, probed), pinned);
     if (fakeDnsAutoDisabled) {
       transformed = stripFakeDns(transformed);
     }
@@ -952,7 +956,13 @@ async function startServiceNow(
       }
     }
     fetchOutlineKeysAgain(outlineSession, profileId, content, outlineOutcomes);
+  } catch (error) {
+    if (!(error instanceof StartCancelled)) {
+      throw error;
+    }
+    console.info("vpn4tv: disconnected during the preparation of a start: not started");
   } finally {
+    wait.end();
     serviceStartRunning = false;
   }
 }
