@@ -4,6 +4,8 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
+import { isTunnel } from "./otherVpn";
+
 export interface KnownNetwork {
   /** What the system keeps for this network alone. */
   id: string;
@@ -70,12 +72,27 @@ export function networksOfLinux(connections: string, gateways: readonly Gateway[
     : gateways.map(({ device, address, mac }) => ({ id: `gateway:${mac}`, name: `${device} · ${address}` }));
 }
 
-/** «Get-NetConnectionProfile | select InstanceID, Name» as JSON: one object, or several. */
+/**
+ * The networks with a way out, as JSON: one object, or several. One that leads
+ * nowhere («unidentified») is between this computer and its own virtual ones,
+ * and is there wherever the computer goes.
+ */
+export const ASK_WINDOWS =
+  "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+  "$out=@((Get-NetRoute -DestinationPrefix '0.0.0.0/0','::/0' -ErrorAction SilentlyContinue).InterfaceIndex); " +
+  "Get-NetConnectionProfile | Where-Object { $out -contains $_.InterfaceIndex } | Select-Object InstanceID, Name, InterfaceAlias | ConvertTo-Json -Compress";
+
+/**
+ * Without the tunnels: ours would be a network of its own, and so would another
+ * VPN, known by its adapter. Not by the name: a Wi-Fi may well be called «Home VPN».
+ */
 export function networksOfWindows(text: string): KnownNetwork[] {
   const parsed = JSON.parse(text.trim() === "" ? "[]" : text) as unknown;
   return (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => {
-    const { InstanceID: id, Name: name } = entry as { InstanceID?: unknown; Name?: unknown };
-    return typeof id === "string" && typeof name === "string" && !/sing-tun|^tun\d/iu.test(name) ? [{ id, name }] : [];
+    const { InstanceID: id, Name: name, InterfaceAlias: device } = entry as Record<string, unknown>;
+    const ours = [name, device].some((word) => typeof word === "string" && /sing-tun|^tun\d/iu.test(word));
+    const another = typeof device === "string" && isTunnel("win32", device);
+    return typeof id === "string" && typeof name === "string" && !ours && !another ? [{ id, name }] : [];
   });
 }
 
@@ -95,12 +112,7 @@ export async function networksNow(): Promise<KnownNetwork[]> {
         );
       case "win32":
         return networksOfWindows(
-          await output("powershell.exe", [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetConnectionProfile | Select-Object InstanceID, Name | ConvertTo-Json -Compress",
-          ]),
+          await output("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ASK_WINDOWS]),
         );
       case "darwin":
         return networkOfMac(await output("/usr/sbin/ipconfig", ["getsummary", "en0"]));

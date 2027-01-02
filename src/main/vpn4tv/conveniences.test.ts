@@ -72,6 +72,16 @@ test("the networks as the systems name them", () => {
   assert.deepEqual(networksOfWindows('[{"InstanceID":"{A}","Name":"Дом"},{"InstanceID":"{B}","Name":"sing-tun"}]'), [
     { id: "{A}", name: "Дом" },
   ]);
+  assert.deepEqual(
+    networksOfWindows(
+      JSON.stringify([
+        { InstanceID: "{A}", Name: "Home VPN", InterfaceAlias: "Wi-Fi" },
+        { InstanceID: "{B}", Name: "Сеть 2", InterfaceAlias: "tun0" },
+        { InstanceID: "{C}", Name: "office", InterfaceAlias: "WireGuard office" },
+      ]),
+    ),
+    [{ id: "{A}", name: "Home VPN" }],
+  );
   assert.deepEqual(networksOfWindows(""), []);
   assert.deepEqual(networkOfMac("  SSID : Home 5G\n  Security : WPA2"), [{ id: "wifi:Home 5G", name: "Home 5G" }]);
   assert.deepEqual(networkOfMac("  SSID : <redacted>"), []);
