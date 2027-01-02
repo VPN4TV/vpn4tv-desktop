@@ -66,7 +66,7 @@ test("the proxy for Telegram is the one the server names, and nothing else is ta
     assert.equal(proxy({ type: "timeout", tg }), null, JSON.stringify(tg));
   }
   // A page of the network's own is no answer of our server: what it named before stays.
-  assert.deepEqual(pollOutcome("<html>login</html>"), { kind: "empty" });
+  assert.deepEqual(pollOutcome("<html>login</html>"), { kind: "networkError" });
   assert.deepEqual(pollOutcome(null), { kind: "networkError" });
   assert.equal(pollOutcome('{"type":"user_info","tg":["x"]}').kind, "data");
 });

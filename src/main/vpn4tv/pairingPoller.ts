@@ -160,9 +160,8 @@ export class PairingPoller {
         asked.add(place);
         open += 1;
         const stands = this.standingHere(here);
-        // A page of the network's own (a login, a notice of the provider) is no answer of ours.
         const body = all[place].ask(stands.begin, end.signal).then(
-          (text) => (pollOutcome(text).kind === "data" || isNothingYet(text) ? text : null),
+          (text) => (pollOutcome(text).kind === "networkError" ? null : text),
           () => null,
         );
         void body.then((text) => {
@@ -307,10 +306,4 @@ export class PairingPoller {
       begun: () => begun,
     };
   }
-}
-
-/** Our server's own word that there is nothing yet, as opposed to any other text. */
-function isNothingYet(text: string): boolean {
-  const outcome = pollOutcome(text);
-  return outcome.kind === "empty" && outcome.proxy !== undefined;
 }

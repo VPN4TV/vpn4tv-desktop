@@ -149,14 +149,15 @@ export function pollOutcome(body: string | null): PollOutcome {
   if (body === null) {
     return { kind: "networkError" };
   }
+  // A page of the network's own (a login, a notice of the provider) is no answer of ours.
   let payload: unknown;
   try {
     payload = JSON.parse(body);
   } catch {
-    return { kind: "empty" };
+    return { kind: "networkError" };
   }
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    return { kind: "empty" };
+    return { kind: "networkError" };
   }
   const record = payload as Record<string, unknown>;
   if (record.type === "timeout") {
