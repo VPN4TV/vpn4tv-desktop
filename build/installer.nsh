@@ -1747,12 +1747,17 @@ FunctionEnd
 
 !macro registerFreeUrlScheme SCHEME
   Push $R5
+  Push $R6
   ReadRegStr $R5 HKCR "${SCHEME}\shell\open\command" ""
   ClearErrors
+  StrLen $R6 '"$INSTDIR\'
+  StrCpy $R6 $R5 $R6
   ${if} $R5 == ""
-  ${orif} $R5 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+  ; Ours from before: the installer and the app itself write it a little differently.
+  ${orif} $R6 == '"$INSTDIR\'
     !insertmacro registerUrlScheme "${SCHEME}"
   ${endif}
+  Pop $R6
   Pop $R5
 !macroend
 

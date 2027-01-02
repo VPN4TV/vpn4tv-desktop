@@ -29,6 +29,15 @@ export function ordersIn(argv: readonly string[]): GivenOrder[] {
   return found;
 }
 
+/**
+ * A link somebody has clicked. Windows writes a slash behind the first part of
+ * one that has no other: «vpn4tv://aGk#Name» comes as «vpn4tv://aGk/#Name», and
+ * in a key of base64 that is a letter too many.
+ */
+export function clickedLink(argument: string): string {
+  return argument.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\/(?=[?#]|$)/iu, "$1");
+}
+
 /** It is done without the window coming to the front. */
 export function isQuiet(order: Order): boolean {
   return order !== "--add" && order !== "--paste";

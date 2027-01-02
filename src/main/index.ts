@@ -45,7 +45,7 @@ import {
 } from "./profiles";
 import { chooseServer, startByUser, stopByUser } from "./serviceActions";
 import { isKeyFile, nameOfLink } from "./vpn4tv/keyFile";
-import { type GivenOrder, isQuiet, ordersIn } from "./vpn4tv/orders";
+import { type GivenOrder, clickedLink, isQuiet, ordersIn } from "./vpn4tv/orders";
 import { registerOnboarding } from "./vpn4tv/onboardingService";
 import { autoConnectEnabled } from "./vpn4tv";
 import { registerSetup } from "./repair";
@@ -369,7 +369,8 @@ function sendWhenLoaded(channel: string, payload: unknown) {
   }
 }
 
-function handleDeepLink(link: string) {
+function handleDeepLink(given: string) {
+  const link = clickedLink(given);
   if (isProxyLink(link)) {
     // Import straight away: the profile list is what the user came for, and
     // the home screen picks the new profile up through its change event.

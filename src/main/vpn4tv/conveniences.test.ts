@@ -12,7 +12,8 @@ import {
   networksOfWindows,
 } from "./knownNetworks";
 import { PROXY_PORT, useLocalProxy } from "./localProxy";
-import { isQuiet, ordersIn } from "./orders";
+import { clickedLink, isQuiet, ordersIn } from "./orders";
+import { decodeVpn4tvLink } from "./parser";
 import { others, takingAllLinux, takingAllMac, takingAllWindows } from "./otherVpn";
 import { QuietNetworks } from "./quietNetworks";
 import { byCountry, serverCountry } from "./serverCountry";
@@ -162,6 +163,21 @@ test("orders and files among the arguments", () => {
   assert.equal(isKeyFile("vless://a@b/c.conf") || isKeyFile("--x.conf") || isKeyFile("a.bpf"), false);
   assert.equal(keyFileName("/k/office.conf", "[Interface]\n"), "office");
   assert.equal(keyFileName("/k/list.txt", "vless://…"), "VPN4TV");
+});
+
+test("a clicked link without the slash Windows writes into it", () => {
+  const link = "vpn4tv://aHR0cHM6Ly9leGFtcGxlLmNvbS9zdWI";
+  for (const [given, meant] of [
+    [`${link}/#Name`, `${link}#Name`],
+    [`${link}/`, link],
+    ["ss://a@b:1/?plugin=x#n", "ss://a@b:1?plugin=x#n"],
+    ["awg://aB/cd==#n", "awg://aB/cd==#n"],
+    ["https://example.com/sub/", "https://example.com/sub/"],
+    ["sing-box://import-remote-profile?url=x", "sing-box://import-remote-profile?url=x"],
+  ]) {
+    assert.equal(clickedLink(given), meant);
+  }
+  assert.equal(decodeVpn4tvLink(clickedLink(`${link}/`)), "https://example.com/sub");
 });
 
 test("keys in a file and back", () => {
