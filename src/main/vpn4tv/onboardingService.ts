@@ -8,20 +8,25 @@
 import { BrowserWindow, ipcMain, shell } from "electron";
 
 import { VPN4TV_ONBOARDING_CALL, VPN4TV_ONBOARDING_EVENT } from "../../shared/ipc";
+import { placesOfPoll } from "../keyServer";
 import { convertCheckedKeys, createKeyProfile, createProfile, profilesState } from "../profiles";
 import { identity } from "./index";
 import { isKeyAddress, unfoldKeyPage } from "./keyPage";
 import {
+  type PollOutcome,
+  deviceHeaders,
   formatPairingCode,
+  greetedName,
   newPairingCode,
-  pollOnce,
   telegramDeepLink,
   telegramQRLink,
 } from "./onboarding";
+import { PairingPoller } from "./pairingPoller";
 
-const POLL_INTERVAL_MILLISECONDS = 5_000;
 /** Give up after this long so a forgotten window stops polling our backend. */
 const SESSION_TIMEOUT_MILLISECONDS = 15 * 60 * 1000;
+/** The server gives a key again for three minutes: one that cannot be taken is tried this often. */
+const MOST_TRIES = 3;
 
 export interface OnboardingSession {
   uuid: string;
@@ -39,11 +44,13 @@ export type OnboardingEvent =
   | { type: "error"; message: string }
   | { type: "proxy"; link: string | null }
   | { type: "offline" }
+  // Our server can be reached again.
+  | { type: "online" }
   // The poll gave up: the code on screen is dead and must be replaced.
   | { type: "expired" };
 
 let session: OnboardingSession | null = null;
-let cancelled = false;
+let asking: AbortController | null = null;
 
 function broadcast(event: OnboardingEvent): void {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -54,7 +61,6 @@ function broadcast(event: OnboardingEvent): void {
 }
 
 function start(version: string): OnboardingSession {
-  cancelled = false;
   const created: OnboardingSession = {
     uuid: crypto.randomUUID(),
     code: newPairingCode(),
@@ -67,86 +73,93 @@ function start(version: string): OnboardingSession {
   created.qrLink = telegramQRLink(created.uuid, version);
   created.deepLink = telegramDeepLink(created.uuid, version);
   session = created;
-  void pollLoop(created, version);
+  asking = new AbortController();
+  void listen(created, version, asking);
   return created;
 }
 
 function cancel(): void {
-  cancelled = true;
+  asking?.abort();
+  asking = null;
   session = null;
 }
 
-async function pollLoop(active: OnboardingSession, version: string): Promise<void> {
-  const deadline = Date.now() + SESSION_TIMEOUT_MILLISECONDS;
-  let consecutiveNetworkErrors = 0;
-
-  while (!cancelled && session === active && Date.now() < deadline) {
-    // Both keys: whichever the user actually used reaches the same session.
-    const outcomes = [await pollKey(active, active.uuid, version), await pollKey(active, active.code, version)];
-    if (cancelled || session !== active) {
-      return;
+/** Asks until the key has come, the time is over or the window is closed. */
+async function listen(active: OnboardingSession, version: string, end: AbortController): Promise<void> {
+  const poller = new PairingPoller(placesOfPoll(deviceHeaders(identity(version))));
+  let offline = false;
+  poller.onLink = (link) => {
+    if (link === "noConnection" || (link === "connected" && offline)) {
+      offline = link === "noConnection";
+      broadcast({ type: offline ? "offline" : "online" });
     }
-    if (outcomes.some((outcome) => outcome === "done")) {
-      return;
-    }
-    if (outcomes.every((outcome) => outcome === "networkError")) {
-      consecutiveNetworkErrors += 1;
-      if (consecutiveNetworkErrors === 3) {
-        broadcast({ type: "offline" });
+  };
+  const failed = new Map<string, number>();
+  // One answer at a time: the same key may come for both ids.
+  let turn: Promise<boolean> = Promise.resolve(false);
+  const take = (outcome: PollOutcome): Promise<boolean> => {
+    turn = turn.then(async (done) => done || end.signal.aborted || (await takeOutcome(active, outcome, failed)));
+    return turn;
+  };
+  const over = setTimeout(() => {
+    void turn.then((done) => {
+      if (!done && !end.signal.aborted) {
+        broadcast({ type: "expired" });
+        end.abort();
       }
-    } else {
-      consecutiveNetworkErrors = 0;
-    }
-    await sleep(POLL_INTERVAL_MILLISECONDS);
-  }
-  if (!cancelled && session === active) {
-    broadcast({ type: "expired" });
-  }
+    });
+  }, SESSION_TIMEOUT_MILLISECONDS);
+  // Both ids at once: whichever of the two the user gave to the bot.
+  await Promise.race([poller.listen(active.uuid, take, end.signal), poller.listen(active.code, take, end.signal)]);
+  clearTimeout(over);
+  end.abort();
 }
 
-async function pollKey(
-  active: OnboardingSession,
-  key: string,
-  version: string,
-): Promise<"done" | "empty" | "networkError"> {
-  const outcome = await pollOnce(key, identity(version));
+/** True: the key is there. */
+async function takeOutcome(active: OnboardingSession, outcome: PollOutcome, failed: Map<string, number>): Promise<boolean> {
   if (outcome.kind === "networkError") {
-    return "networkError";
+    return false;
   }
   if (outcome.kind === "empty") {
     if (outcome.proxy !== undefined && outcome.proxy !== active.proxyUrl && session === active) {
       active.proxyUrl = outcome.proxy;
       broadcast({ type: "proxy", link: outcome.proxy });
     }
-    return "empty";
+    return false;
   }
   const payload = outcome.payload;
   switch (payload.type) {
     case "user_info": {
-      const name = [payload.first_name, payload.last_name]
-        .filter((part): part is string => typeof part === "string" && part.length > 0)
-        .join(" ");
+      const name = greetedName(payload);
       if (name.length > 0) {
         broadcast({ type: "user", name });
       }
-      return "empty";
+      return false;
     }
     case "vpn_config_processed": {
       const entries = Array.isArray(payload.config)
         ? payload.config.filter((entry): entry is string => typeof entry === "string")
         : [];
+      const key = entries.join("\n");
+      const tries = failed.get(key) ?? 0;
+      if (tries >= MOST_TRIES) {
+        return false;
+      }
       try {
         const profileName = await importConfigs(entries);
         broadcast({ type: "imported", profileName });
-        session = null;
-        return "done";
+        if (session === active) {
+          session = null;
+        }
+        return true;
       } catch (error) {
+        failed.set(key, tries + 1);
         broadcast({ type: "error", message: error instanceof Error ? error.message : String(error) });
-        return "empty";
+        return false;
       }
     }
     default:
-      return "empty";
+      return false;
   }
 }
 
@@ -182,10 +195,6 @@ function uniqueName(base: string): string {
     index += 1;
   }
   return `${base} (${index})`;
-}
-
-function sleep(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 export function registerOnboarding(version: string): void {

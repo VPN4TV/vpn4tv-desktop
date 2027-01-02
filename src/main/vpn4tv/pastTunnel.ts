@@ -163,7 +163,7 @@ export async function pastTunnelFetch(
     if (left <= 0) {
       throw new Error("past the tunnel: timeout");
     }
-    const answer = await getOnce(way, current, request.headers ?? {}, left, request.maximumBytes);
+    const answer = await getOnce(way, current, request.headers ?? {}, left, request);
     const location = answer.headers.get("location");
     if ([301, 302, 303, 307, 308].includes(answer.status) && location !== null) {
       if (hop >= MAXIMUM_REDIRECTS) {
@@ -181,7 +181,7 @@ function getOnce(
   url: URL,
   headers: Record<string, string>,
   timeoutMs: number,
-  maximumBytes: number,
+  { maximumBytes, connected, signal }: Pick<WholeRequest, "maximumBytes" | "connected" | "signal">,
 ): Promise<Response> {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     return Promise.reject(new Error(`past the tunnel: ${url.protocol} is not carried`));
@@ -199,6 +199,7 @@ function getOnce(
       }
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       if (error !== null) {
         connect.destroy();
         tunnel?.destroy();
@@ -207,6 +208,7 @@ function getOnce(
         resolve(value as Response);
       }
     };
+    const abort = (): void => finish(new Error("past the tunnel: not waited for any more"));
     const timer = setTimeout(() => finish(new Error("past the tunnel: timeout")), timeoutMs);
     const connect = httpRequest({
       host: LOOPBACK,
@@ -241,7 +243,7 @@ function getOnce(
         ? httpsRequest({
             ...options,
             createConnection: () =>
-              tlsConnect({ socket, servername: url.hostname.replace(/^\[|\]$/g, "") }),
+              tlsConnect({ socket, servername: url.hostname.replace(/^\[|\]$/g, "") }, () => connected?.()),
           })
         : httpRequest({ ...options, createConnection: () => socket });
       get.once("error", (error) => finish(new Error(`past the tunnel: ${error.message}`)));
@@ -256,6 +258,11 @@ function getOnce(
       });
       get.end();
     });
+    signal?.addEventListener("abort", abort);
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     connect.end();
   });
 }

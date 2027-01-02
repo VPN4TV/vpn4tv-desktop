@@ -27,13 +27,22 @@ const says = (status: number, body = "vless://x"): Response => new Response(body
 
 type Step = Response | Error;
 
-/** Ways that give the next prepared step for "<way> <host>", and the list of what was asked. */
-function ways(steps: Record<string, Step[]>, tunnel = false) {
+/** Ways that give the next prepared step for "<way> <host>", and the list of what was asked. [doors] are the mirrors of the signed list, [last] the one that worked within the day. */
+function ways(steps: Record<string, Step[]>, tunnel = false, doors: string[] = [], last: string | null = null) {
   const asked: string[] = [];
   const notes: { line: string; came: boolean }[] = [];
+  const worked: string[] = [];
+  const list = doors.map((host) => ({ base: `https://${host}`, host, addresses: ["192.0.2.1"] }));
+  const mirrors = {
+    last: () => list.find((mirror) => mirror.host === last) ?? null,
+    list: () => ({ number: 1, mirrors: list, places: [], byReserve: false, data: "", signature: "" }),
+    refresh: async () => {},
+    worked: (url: string) => void worked.push(new URL(url).host),
+  };
   const way = (name: string): Ask => async (url, timeoutMs) => {
     const key = `${name} ${new URL(url).host}`;
-    asked.push(`${key} ${timeoutMs === 5_000 ? "5 s" : timeoutMs === 30_000 ? "30 s" : timeoutMs < 5_000 ? "less" : "the rest"}`);
+    const limit = [5_000, 15_000, 30_000].includes(timeoutMs) ? `${timeoutMs / 1000} s` : timeoutMs < 5_000 ? "less" : "the rest";
+    asked.push(`${key} ${limit}`);
     const step = steps[key]?.shift();
     if (step === undefined) {
       throw new Error(`not expected: ${key}`);
@@ -46,10 +55,10 @@ function ways(steps: Record<string, Step[]>, tunnel = false) {
   const run = (url: string, pastFirst = false, totalMs?: number) =>
     downloadKey(
       url,
-      { usual: way("usual"), past: () => (tunnel ? way("past") : null), anchor: way("anchor") },
+      { usual: way("usual"), past: () => (tunnel ? way("past") : null), anchor: way("anchor"), mirrors },
       { pastFirst, timeoutMs: 30_000, pauseMs: 1, totalMs, note: (line, came) => notes.push({ line, came }) },
     );
-  return { run, asked, notes };
+  return { run, asked, notes, worked };
 }
 
 test("a key that comes straight from its link is one request and no note", async () => {
@@ -65,7 +74,7 @@ test("api closed at once: the mirror by name answers, with its headers", async (
   const response = await run(API);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("profile-title"), "Key");
-  assert.deepEqual(asked, ["usual api.vpn4tv.com 5 s", "usual bell.a4e.ar 30 s"]);
+  assert.deepEqual(asked, ["usual api.vpn4tv.com 5 s", "usual bell.a4e.ar 15 s"]);
   assert.deepEqual(notes, [
     { line: "key: https://api.vpn4tv.com/… failed: getaddrinfo ENOTFOUND x; https://bell.a4e.ar/… answered HTTP 200", came: true },
   ]);
@@ -74,7 +83,7 @@ test("api closed at once: the mirror by name answers, with its headers", async (
 test("a silent api gets two quick tries before the mirror", async () => {
   const { run, asked } = ways({ "usual api.vpn4tv.com": [silent(), silent()], "usual bell.a4e.ar": [says(200)] });
   assert.equal((await run(API)).status, 200);
-  assert.deepEqual(asked, ["usual api.vpn4tv.com 5 s", "usual api.vpn4tv.com 5 s", "usual bell.a4e.ar 30 s"]);
+  assert.deepEqual(asked, ["usual api.vpn4tv.com 5 s", "usual api.vpn4tv.com 5 s", "usual bell.a4e.ar 15 s"]);
 });
 
 test("neither name answers: the mirror by its address", async () => {
@@ -98,7 +107,7 @@ test("nothing answers: an error that says who and why, and nothing secret", asyn
     assert.ok(error instanceof KeyServerUnreachable);
     assert.equal(
       error.message,
-      "https://api.vpn4tv.com/… failed: getaddrinfo ENOTFOUND x; https://bell.a4e.ar/… failed: no answer in 30 s; " +
+      "https://api.vpn4tv.com/… failed: getaddrinfo ENOTFOUND x; https://bell.a4e.ar/… failed: no answer in 15 s; " +
         "the mirror's address failed: connect ETIMEDOUT <address>:443",
     );
     return true;
@@ -107,6 +116,45 @@ test("nothing answers: an error that says who and why, and nothing secret", asyn
   assert.equal(notes[0].came, false);
   assert.match(notes[0].line, /^key: https:\/\/api\.vpn4tv\.com\/… failed: getaddrinfo ENOTFOUND x; .*the mirror's address failed: connect ETIMEDOUT/);
   assert.doesNotMatch(notes[0].line, /SECRET/);
+});
+
+test("neither of the two answers: every mirror of the list, and the next download begins at the one that did", async () => {
+  const doors = ["one.example", "two.example"];
+  const { run, asked, notes, worked } = ways(
+    {
+      "usual api.vpn4tv.com": [refused()],
+      "usual bell.a4e.ar": [refused()],
+      "anchor bell.a4e.ar": [refused()],
+      "usual one.example": [says(404, "gone")],
+      "anchor one.example": [refused()],
+      "usual two.example": [refused()],
+      "anchor two.example": [says(200)],
+    },
+    false,
+    doors,
+  );
+  assert.equal((await run(API)).status, 200);
+  assert.deepEqual(asked.slice(0, 3), ["usual api.vpn4tv.com 5 s", "usual bell.a4e.ar 15 s", "anchor bell.a4e.ar 30 s"]);
+  assert.deepEqual(asked.slice(3).sort(), ["anchor one.example 15 s", "anchor two.example 15 s", "usual one.example 15 s", "usual two.example 15 s"]);
+  assert.deepEqual(worked, ["two.example"]);
+  assert.match(notes[0].line, /; the mirror two\.example answered HTTP 200$/);
+  const next = ways({ "usual two.example": [says(200)] }, false, doors, "two.example");
+  assert.equal((await next.run(API)).status, 200);
+  assert.deepEqual(next.asked, ["usual two.example 15 s"]);
+  const back = ways({ "usual two.example": [refused()], "anchor two.example": [refused()], "usual api.vpn4tv.com": [says(200)] }, false, doors, "two.example");
+  assert.equal((await back.run(API)).status, 200);
+  assert.deepEqual(back.worked, ["api.vpn4tv.com"], "the main address is back");
+  // Nobody but a mirror that refuses: its word is said at the end.
+  const refusing = ways(
+    { "usual api.vpn4tv.com": [refused()], "usual bell.a4e.ar": [refused()], "anchor bell.a4e.ar": [refused()], "usual one.example": [says(404, "gone")], "anchor one.example": [refused()] },
+    false,
+    ["one.example"],
+  );
+  assert.equal((await refusing.run(API)).status, 404);
+  // Somebody else's link knows nothing of our doors.
+  const other = ways({ "usual keys.example": [says(500)] }, false, doors, "two.example");
+  assert.equal((await other.run(OTHER)).status, 500);
+  assert.deepEqual(other.asked, ["usual keys.example 30 s"]);
 });
 
 test("an error status of api is asked of the mirror too, whose answer is final", async () => {
@@ -142,10 +190,10 @@ test("an error status of api stands when the mirror cannot be reached", async ()
 test("a link to the mirror has api behind it, another provider's nothing", async () => {
   const down = ways({ "usual bell.a4e.ar": [refused()], "usual api.vpn4tv.com": [says(200)] });
   assert.equal((await down.run(BELL)).status, 200);
-  assert.deepEqual(down.asked, ["usual bell.a4e.ar 5 s", "usual api.vpn4tv.com 30 s"]);
+  assert.deepEqual(down.asked, ["usual bell.a4e.ar 5 s", "usual api.vpn4tv.com 15 s"]);
   const names = ways({ "usual bell.a4e.ar": [refused()], "usual api.vpn4tv.com": [refused()], "anchor bell.a4e.ar": [says(200)] });
   assert.equal((await names.run(BELL)).status, 200);
-  assert.equal(names.asked.at(-1), "anchor bell.a4e.ar 5 s");
+  assert.equal(names.asked.at(-1), "anchor bell.a4e.ar 30 s");
   const other = ways({ "usual keys.example": [refused()] });
   await assert.rejects(other.run(OTHER), KeyServerUnreachable);
   assert.deepEqual(other.asked, ["usual keys.example 30 s"]);
@@ -164,11 +212,11 @@ test("all of it together has a limit", async () => {
     return slow(url, timeoutMs);
   };
   await assert.rejects(
-    downloadKey(API, { usual: counted, past: () => counted, anchor: counted }, { pastFirst: false, timeoutMs: 30_000, pauseMs: 1, totalMs: 100, note: () => {} }),
+    downloadKey(API, { usual: counted, past: () => counted, anchor: counted, mirrors: { last: () => null, list: () => null, refresh: async () => {}, worked: () => {} } }, { pastFirst: false, timeoutMs: 30_000, pauseMs: 1, totalMs: 100, note: () => {} }),
     KeyServerUnreachable,
   );
   assert.ok(Date.now() - started < 1_000);
-  assert.ok(calls >= 2 && calls <= 4, `${calls} requests in the time for three`);
+  assert.ok(calls >= 3 && calls <= 5, `${calls} requests in the time for three, and the mirror's address after them`);
 });
 
 test("a tunnel that carries nothing: each address once past it", async () => {
@@ -190,8 +238,8 @@ test("a tunnel that carries nothing: each address once past it", async () => {
     "usual api.vpn4tv.com 5 s",
     "past api.vpn4tv.com 5 s",
     "usual api.vpn4tv.com 5 s",
-    "usual bell.a4e.ar 30 s",
-    "past bell.a4e.ar 30 s",
+    "usual bell.a4e.ar 15 s",
+    "past bell.a4e.ar 15 s",
   ]);
   assert.match(second.notes[0].line, /past the tunnel failed: timeout;/);
 });
@@ -356,7 +404,7 @@ test("the mirror by its address: its name and certificate, the link's path, any 
     assert.equal(answer.status, 200);
     assert.equal(await answer.text(), "vless://chunked");
     assert.equal(answer.headers.get("x-path"), "/configs/1/x?y=z");
-    assert.equal(answer.headers.get("x-host"), "mirror.test");
+    assert.equal(answer.headers.get("x-host"), `mirror.test:${to.port}`);
     assert.equal(answer.headers.get("x-agent"), "VPN4TV-Desktop/test");
     for (const path of ["/silent", "/stalls"]) {
       await assert.rejects(anchorFetch(`https://bell.a4e.ar${path}`, { ...ASK, timeoutMs: 300 }, to), { name: "TimeoutError" });

@@ -21,6 +21,8 @@ class DaemonState extends EventEmitter {
   connection: DaemonConnectionState = { phase: "connecting" };
   status: ServiceStatus_Type | null = null;
   groups: Group[] = [];
+  /** VPN4TV: why the last start failed, in the core's words. */
+  lastError = "";
 
   private started = false;
   private wakeRetry: (() => void) | null = null;
@@ -143,6 +145,9 @@ class DaemonState extends EventEmitter {
           { signal: session.signal },
         )) {
           this.status = message.status ?? ServiceStatus_Type.IDLE;
+          if (this.status === ServiceStatus_Type.FATAL) {
+            this.lastError = message.errorMessage;
+          }
           this.emit("change");
         }
       } catch {}

@@ -103,7 +103,8 @@ function buildTrayTemplate(): MenuItemConstructorOptions[] {
   const started = daemonState.status === ServiceStatus_Type.STARTED;
   const { selectedId, profiles } = profilesState();
   const template: MenuItemConstructorOptions[] = [{ label: "VPN4TV", enabled: false }];
-  if (started) {
+  // VPN4TV: a start that is under way can be ended too.
+  if (started || daemonState.status === ServiceStatus_Type.STARTING) {
     template.push({
       label: translate("Stop"),
       click: () => {

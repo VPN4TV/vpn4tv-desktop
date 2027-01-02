@@ -19,7 +19,9 @@ import { ServiceStatus_Type } from "../../shared/gen/daemon/started_service_pb";
 import { keyLines, serviceLogLines } from "../appLog";
 import { desktopService } from "../daemon";
 import * as appReports from "../appReports";
+import { otherDoors } from "../keyServer";
 import * as reports from "../reports";
+import { previousRun } from "../session";
 import { daemonState } from "../state";
 import {
   allThroughVpnEnabled,
@@ -202,10 +204,24 @@ function errorText(error: unknown): string {
   return "failed";
 }
 
-/** One attempt; null when it went, else a few words on why not. */
+/** One attempt at our receiver's own address and one at each mirror of the signed list; null when it went, else a few words on why not at the first. */
 async function upload(text: string, code: string, core: string | null = null): Promise<string | null> {
+  const why = await uploadTo(RECEIVER_URL, text, code, core);
+  // Reached and refused: the same would be heard at every door.
+  if (why === null || why.startsWith("HTTP 4")) {
+    return why;
+  }
+  for (const url of otherDoors("/crash")) {
+    if ((await uploadTo(url, text, code, core)) === null) {
+      return null;
+    }
+  }
+  return why;
+}
+
+async function uploadTo(url: string, text: string, code: string, core: string | null): Promise<string | null> {
   try {
-    const response = await fetch(RECEIVER_URL, {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
@@ -290,7 +306,8 @@ export async function sendSupportReport(logLines: unknown): Promise<SupportRepor
     const lines = [...(await state()), ...notes];
     const id = deviceId();
     const homeFolder = home();
-    build = (more) => body(context, [...lines, ...more], log, id, homeFolder);
+    const before = previousRun();
+    build = (more) => body(context, [...lines, ...more, ...before], log, id, homeFolder);
     text = build([]);
   } catch {
     return { code, outcome: "failed" };

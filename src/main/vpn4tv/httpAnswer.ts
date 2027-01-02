@@ -69,6 +69,10 @@ export interface WholeRequest {
   headers?: Record<string, string>;
   timeoutMs: number;
   maximumBytes: number;
+  /** Called when the connection stands, TLS included (anchorFetch and pastTunnelFetch only). */
+  connected?: () => void;
+  /** Ends the request at once (anchorFetch and pastTunnelFetch only). */
+  signal?: AbortSignal;
 }
 
 /**

@@ -8,7 +8,9 @@
 // does not let api.vpn4tv.com through, the pairing brought the key by the
 // mirror and ended with "fetch failed" all the same, each time (2026-12-28).
 
-import { isOwnServer, mirrorUrl, otherAddress } from "./infra";
+import { isOwnServer, mirrorUrl, otherAddress, pathAtOurs } from "./infra";
+import type { Mirror } from "./mirrorList";
+import type { Mirrors } from "./mirrors";
 import { shortReason } from "./outlineDynamic";
 
 /**
@@ -23,6 +25,10 @@ const QUICK_ATTEMPTS = 2;
 const QUICK_TIMEOUT_MS = 5_000;
 const PAUSE_MS = 1_000;
 const TOTAL_MS = 60_000;
+/** For one door of ours when there are more behind it: where all of them are closed, the next should not wait half a minute. */
+const DOOR_TIMEOUT_MS = 15_000;
+/** For the mirrors of the list together, when neither of our two addresses has answered. */
+const DOORS_TOTAL_MS = 45_000;
 
 /** One request, one limit for all of it. Resolves with any answer of the server, rejects when none came. */
 export type Ask = (url: string, timeoutMs: number) => Promise<Response>;
@@ -32,8 +38,10 @@ export interface KeyWays {
   usual: Ask;
   /** Past the tunnel; null while there is none to go past. Asked before each use: a tunnel comes and goes. */
   past: () => Ask | null;
-  /** The mirror by its address, for our own links. */
-  anchor: Ask;
+  /** To a server of ours by its address: the one of our own mirror when none is given. */
+  anchor: (url: string, timeoutMs: number, address?: string) => Promise<Response>;
+  /** More doors to our server than the two the app comes with. */
+  mirrors: Pick<Mirrors, "last" | "list" | "refresh" | "worked">;
 }
 
 export interface KeyDownloadOptions {
@@ -45,6 +53,7 @@ export interface KeyDownloadOptions {
   quickTimeoutMs?: number;
   pauseMs?: number;
   totalMs?: number;
+  doorTimeoutMs?: number;
 }
 
 /** Nothing answered, by any way. The message says who and why, without the key's path or addresses. */
@@ -69,23 +78,43 @@ function shown(url: string): string {
   }
 }
 
+/** What a try at a door gave: a good answer, or the server's refusal there, and why the ways that failed did. */
+interface Through {
+  good: Response | null;
+  refused: Response | null;
+  from: string;
+  url: string;
+  reasons: string[];
+}
+
 /**
  * What the key's server answers: the first 2xx, else the last answer that came.
  *
  * The usual way first, and when that fails for any reason but the server's own
  * answer, the same address once past the tunnel. A link of ours is asked at
  * our other address next (no answer or an error status sends it there; what
- * that one answers is final), then at the mirror without its name.
+ * that one answers is final). When neither has answered at all, at the mirror
+ * without its name and at every mirror of the signed list, all at once; the
+ * mirror that let us in within the last day comes before everything.
  */
 export async function downloadKey(url: string, ways: KeyWays, options: KeyDownloadOptions): Promise<Response> {
-  const { pastFirst, timeoutMs, quickTimeoutMs = QUICK_TIMEOUT_MS, pauseMs = PAUSE_MS, totalMs = TOTAL_MS } = options;
+  const {
+    pastFirst,
+    timeoutMs,
+    quickTimeoutMs = QUICK_TIMEOUT_MS,
+    pauseMs = PAUSE_MS,
+    totalMs = TOTAL_MS,
+    doorTimeoutMs = DOOR_TIMEOUT_MS,
+  } = options;
   const other = otherAddress(url);
   const addresses = other === null ? [url] : [url, other];
   const last = addresses[addresses.length - 1];
-  const end = Date.now() + totalMs;
+  const rest = pathAtOurs(url);
   const reasons: string[] = [];
-  // Set by attempt() below, which the type checker does not follow.
+  // What one of our two addresses said, and what a mirror of the list did: the latter may be out of order itself, so it is
+  // said only when nobody else has answered. Set by functions below, which the type checker does not follow.
   let answer = null as Response | null;
+  let refused = null as Response | null;
 
   const finish = (response: Response, from: string): Response => {
     if (reasons.length > 0) {
@@ -93,24 +122,76 @@ export async function downloadKey(url: string, ways: KeyWays, options: KeyDownlo
     }
     return response;
   };
-  /** One request. Anything but a 2xx is remembered: a reason, and the answer if there was one. */
+  /** One request, and why it was not a good one. */
+  const one = async (ask: Ask, address: string, from: string, limit: number): Promise<{ response: Response | null; reason: string | null; late: boolean }> => {
+    try {
+      const response = await ask(address, limit);
+      return { response, reason: response.ok ? null : `${from} answered HTTP ${response.status}`, late: false };
+    } catch (error) {
+      return { response: null, reason: `${from} failed: ${shortReason(error, limit).replace(/^past the tunnel: /u, "")}`, late: timedOut(error) };
+    }
+  };
+  /** One mirror of the list, by every way there is to it. */
+  const through = async (mirror: Mirror): Promise<Through> => {
+    const address = `${mirror.base}${rest ?? ""}`;
+    const from = `the mirror ${mirror.host}`;
+    const result: Through = { good: null, refused: null, from, url: address, reasons: [] };
+    const past = ways.past();
+    const all: [Ask, string][] = [
+      ...(past === null ? [] : [[past, `${from} past the tunnel`] as [Ask, string]]),
+      [ways.usual, from],
+      ...mirror.addresses.slice(0, 1).map((ip): [Ask, string] => [(link, limit) => ways.anchor(link, limit, ip), `${from} by its address`]),
+    ];
+    for (const [ask, name] of all) {
+      const { response, reason } = await one(ask, address, name, doorTimeoutMs);
+      if (response?.ok) {
+        result.good = response;
+        return result;
+      }
+      if (reason !== null) {
+        result.reasons.push(reason);
+      }
+      if (response !== null && response.status >= 400 && response.status < 500) {
+        result.refused ??= response;
+      }
+    }
+    return result;
+  };
+  const takeThrough = (result: Through): Response | null => {
+    reasons.push(...result.reasons);
+    refused ??= result.refused;
+    if (result.good === null) {
+      return null;
+    }
+    ways.mirrors.worked(result.url);
+    return finish(result.good, result.from);
+  };
+
+  const door = rest === null ? null : ways.mirrors.last();
+  if (door !== null) {
+    const taken = takeThrough(await through(door));
+    if (taken !== null) {
+      return taken;
+    }
+  }
+
+  const end = Date.now() + totalMs;
+  /** One of our two addresses. Anything but a 2xx is remembered: a reason, and the answer if there was one. */
   const attempt = async (ask: Ask, address: string, from: string): Promise<{ response: Response | null; late: boolean }> => {
     // With an answer in hand there is less to wait for.
-    const limit = Math.min(address !== last || answer !== null ? quickTimeoutMs : timeoutMs, end - Date.now());
+    const own = address !== last || answer !== null ? quickTimeoutMs : rest === null ? timeoutMs : doorTimeoutMs;
+    const limit = Math.min(own, end - Date.now());
     if (limit <= 0) {
       return { response: null, late: false };
     }
-    try {
-      const response = await ask(address, limit);
-      if (!response.ok) {
-        answer = response;
-        reasons.push(`${from} answered HTTP ${response.status}`);
-      }
-      return { response, late: false };
-    } catch (error) {
-      reasons.push(`${from} failed: ${shortReason(error, limit).replace(/^past the tunnel: /u, "")}`);
-      return { response: null, late: timedOut(error) };
+    const { response, reason, late } = await one(ask, address, from, limit);
+    if (reason !== null) {
+      reasons.push(reason);
     }
+    if (response !== null && !response.ok) {
+      answer = response;
+    }
+    return { response, late };
   };
   const goPast = async (address: string): Promise<Response | null> => {
     const past = ways.past();
@@ -134,6 +215,9 @@ export async function downloadKey(url: string, ways: KeyWays, options: KeyDownlo
         from = `${from} past the tunnel`;
       }
       if (response !== null) {
+        if (response.ok) {
+          ways.mirrors.worked(address);
+        }
         if (response.ok || address === last) {
           return finish(response, from);
         }
@@ -147,16 +231,73 @@ export async function downloadKey(url: string, ways: KeyWays, options: KeyDownlo
       }
     }
   }
-  if (isOwnServer(url)) {
+  if (rest !== null && isOwnServer(url)) {
     const from = "the mirror's address";
-    const { response } = await attempt(ways.anchor, mirrorUrl(url), from);
-    if (response !== null) {
-      return finish(response, from);
+    const address = mirrorUrl(url);
+    if (answer !== null) {
+      // One of ours was reached and refused: the way is open, other doors would hear the same.
+      const { response } = await attempt(ways.anchor, address, from);
+      if (response !== null) {
+        return finish(response, from);
+      }
+    } else {
+      const own = one(ways.anchor, address, from, timeoutMs).then(
+        ({ response, reason }): Through => ({
+          good: response?.ok ? response : null,
+          refused: response?.ok ? null : response,
+          from,
+          url: address,
+          reasons: reason === null ? [] : [reason],
+        }),
+      );
+      const listed = ways.mirrors
+        .refresh()
+        .catch(() => undefined)
+        .then(() => (ways.mirrors.list()?.mirrors ?? []).filter((mirror) => mirror.base !== door?.base).map(through));
+      const taken = await firstGood(own, listed, takeThrough);
+      if (taken !== null) {
+        return taken;
+      }
     }
   }
-  if (answer !== null) {
-    return finish(answer, "");
+  const told = answer ?? refused;
+  if (told !== null) {
+    return finish(told, "");
   }
   options.note(`key: ${reasons.join("; ")}`, false);
   throw new KeyServerUnreachable(reasons);
+}
+
+/** The first of the tries that [take] takes for good; the others of the list begin as soon as the list is there. */
+function firstGood(
+  own: Promise<Through>,
+  listed: Promise<Promise<Through>[]>,
+  take: (result: Through) => Response | null,
+): Promise<Response | null> {
+  return new Promise((resolve) => {
+    let open = 2;
+    let over = false;
+    const ended = (result: Through | null): void => {
+      open -= 1;
+      if (over) {
+        return;
+      }
+      const taken = result === null ? null : take(result);
+      if (taken !== null || open === 0) {
+        over = true;
+        clearTimeout(timer);
+        resolve(taken);
+      }
+    };
+    const timer = setTimeout(() => {
+      over = true;
+      resolve(null);
+    }, DOORS_TOTAL_MS);
+    void own.then(ended);
+    void listed.then((tries) => {
+      open += tries.length;
+      tries.forEach((one) => void one.then(ended));
+      ended(null);
+    });
+  });
 }

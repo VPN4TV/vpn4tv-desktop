@@ -111,7 +111,7 @@ test("a poll goes by the link, then to the mirror by its address", async () => {
   const POLL = "https://api.vpn4tv.com/poll?uuid=1234567890";
   const run = async (url: string, usual: () => Response, anchor: () => Response) => {
     const asked: string[] = [];
-    const text = await resilientGet(url, {}, 1_000, {
+    const text = await resilientGet(url, {}, 1_000, null, {
       usual: async (link) => (asked.push(`usual ${link}`), usual()),
       anchor: async (link) => (asked.push(`anchor ${link}`), anchor()),
     });

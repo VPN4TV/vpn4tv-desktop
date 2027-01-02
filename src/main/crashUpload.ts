@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { app } from "electron";
 
 import { Preference, parseBooleanPreference } from "./database";
+import { otherDoors } from "./keyServer";
 import * as reports from "./reports";
 import { minidumpUploadSection } from "./vpn4tv/crashDumps";
 import { crashReportText } from "./vpn4tv/crashReportText";
@@ -45,9 +46,26 @@ export function crashReportUploadEnabled(): boolean {
 async function upload(name: string, content: string): Promise<void> {
   // VPN4TV: the limit is in bytes (the receiver's is 2 MB); non-Latin text takes 2–3 per character.
   const encoded = Buffer.from(content, "utf-8");
+  let failure: unknown;
   const body =
     encoded.length > MAXIMUM_BODY_BYTES ? encoded.subarray(0, MAXIMUM_BODY_BYTES).toString("utf-8") : content;
-  const response = await fetch(RECEIVER_URL, {
+  // VPN4TV: at its own address, then by the mirrors of the signed list; the last failure is the one told.
+  for (const url of [RECEIVER_URL, ...otherDoors("/crash")]) {
+    try {
+      await uploadTo(url, name, body);
+      return;
+    } catch (error) {
+      if (url !== RECEIVER_URL) {
+        continue;
+      }
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+async function uploadTo(url: string, name: string, body: string): Promise<void> {
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "text/plain; charset=utf-8",

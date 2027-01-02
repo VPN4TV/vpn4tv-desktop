@@ -27,6 +27,7 @@ import { registerPreferences } from "./preferences";
 import { registerOpenConnectBrowser } from "./openConnectBrowser";
 import { registerProfileEditorWindows } from "./profileEditorWindows";
 import { scheduleCrashReportUpload, uploadPendingCrashReports } from "./crashUpload";
+import { watchSession } from "./session";
 import { registerSupportReportRetries } from "./vpn4tv/supportReport";
 import { recordProcessGone, watchProcessGone } from "./processGone";
 import { importPastedContent, registerProfiles, startSelectedProfile } from "./profiles";
@@ -478,6 +479,7 @@ if (!singleInstanceLock) {
       createWindow();
     }
     initializeTray(showWindow);
+    watchSession(showWindow);
     updateTrayVisibility(trayEnabled());
     // VPN4TV: auto-connect on launch when the user asked for it. Best effort —
     // a failure here must not stop the app from opening.

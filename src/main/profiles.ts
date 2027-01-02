@@ -42,15 +42,13 @@ import {
 } from "./vpn4tv/russiaDirectRuntime";
 import { type GenerationAnswer, GenerationWatch, parseGeneration } from "./vpn4tv/generation";
 import { wholeFetch } from "./vpn4tv/httpAnswer";
-import { anchorFetch } from "./vpn4tv/infra";
+import { anchorFetch, anchorOf } from "./vpn4tv/infra";
 import { KeyServerUnreachable, downloadKey } from "./vpn4tv/keyDownload";
 import { decodeProfileTitle, parseUpdateInterval, resilientGet } from "./vpn4tv/onboarding";
 import {
-  type PastTunnelWay,
   applyPastTunnel,
   blamesPastTunnel,
   newPastTunnelWay,
-  parsePastTunnelWay,
   pastTunnelFetch,
 } from "./vpn4tv/pastTunnel";
 import { startSkippingRefused } from "./vpn4tv/outboundSkip";
@@ -97,6 +95,7 @@ import {
 } from "./database";
 import { oomStartOptions } from "./settings";
 import { applicationService } from "./worker";
+import { keepMirrors, mirrors, pastTunnelPreference, wayPastTunnel } from "./keyServer";
 import { daemonState } from "./state";
 
 const MINIMUM_UPDATE_INTERVAL_MINUTES = 15;
@@ -291,26 +290,10 @@ async function fetchRemoteContent(remoteUrl: string, profileId?: string, adding 
   return (await fetchRemoteProfile(remoteUrl, profileId, undefined, false, adding)).content;
 }
 
-// VPN4TV: the way past the tunnel of the running service (vpn4tv/pastTunnel.ts)
-// as the last start gave it to the daemon; none while the service is down (the
-// app goes direct anyway). Kept in the settings too: a service the daemon kept
-// running through a restart or an update of the app still has its inbound.
-const pastTunnelPreference = new Preference<PastTunnelWay | null>(
-  "vpn4tv_past_tunnel",
-  null,
-  parsePastTunnelWay,
-);
-
-function wayPastTunnel(): PastTunnelWay | null {
-  return daemonState.connection.phase === "connected" &&
-    daemonState.status === ServiceStatus_Type.STARTED
-    ? pastTunnelPreference.get()
-    : null;
-}
-
 /**
  * The key's download (vpn4tv/keyDownload.ts): the app's usual way, past the
- * tunnel while there is one, and for a link of ours the mirror and its address.
+ * tunnel while there is one, and for a link of ours the mirror, its address and
+ * the mirrors of the signed list.
  */
 async function fetchKey(
   requestUrl: URL,
@@ -331,7 +314,8 @@ async function fetchKey(
           const way = wayPastTunnel();
           return way === null ? null : (url, timeoutMs) => pastTunnelFetch(way, url, request(timeoutMs));
         },
-        anchor: (url, timeoutMs) => anchorFetch(url, request(timeoutMs)),
+        anchor: (url, timeoutMs, address) => anchorFetch(url, request(timeoutMs), address === undefined ? undefined : anchorOf(url, address)),
+        mirrors,
       },
       { pastFirst: pastTunnelFirst, timeoutMs: REMOTE_REQUEST_TIMEOUT_MILLISECONDS, note: writeKeyLine },
     );
@@ -1798,6 +1782,7 @@ export function registerProfiles() {
   reconfigureAutoUpdate();
   watchServiceForRussiaDirect();
   watchGeneration();
+  keepMirrors();
 }
 
 // VPN4TV: «download the key now» (vpn4tv/generation.ts). The key server and its
@@ -1831,7 +1816,7 @@ async function askGeneration(): Promise<GenerationAnswer | null> {
     }
   }
   for (const url of urls) {
-    const text = await resilientGet(url, headers, GENERATION_WAIT_MILLISECONDS);
+    const text = await resilientGet(url, headers, GENERATION_WAIT_MILLISECONDS, mirrors);
     const answer = text === null ? null : parseGeneration(text);
     if (answer !== null) {
       return answer;

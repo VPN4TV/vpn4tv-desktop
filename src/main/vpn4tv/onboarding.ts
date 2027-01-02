@@ -10,10 +10,10 @@
 import { randomUUID, randomInt } from "node:crypto";
 
 import { wholeFetch } from "./httpAnswer";
-import { anchorFetch, isOwnServer, mirrorUrl } from "./infra";
+import { anchorFetch, anchorOf, isOwnServer, mirrorUrl, pathAtOurs } from "./infra";
+import type { Mirrors } from "./mirrors";
 
 export const TELEGRAM_BOT = "VPN4TV_Bot";
-export const POLL_ENDPOINT = "https://api.vpn4tv.com/poll";
 
 const MAXIMUM_ANSWER_BYTES = 16 * 1024 * 1024;
 
@@ -98,24 +98,36 @@ export function telegramProxy(answer: Record<string, unknown>): string | null {
 }
 
 /**
- * GET with the same resilience as the mobile clients: a normal request first,
- * then, for our own hosts, the mirror by its address, which survives DNS
- * blocking. Null when neither answered.
+ * A small question to our server (or to another one): at the mirror that let us
+ * in last, the usual way, and then the mirror by its address, which survives DNS
+ * blocking. Null when nobody answered.
  */
 export async function resilientGet(
   url: string,
   headers: Record<string, string>,
   timeoutMs = 30_000,
+  mirrors: Pick<Mirrors, "last" | "worked"> | null = null,
   by: { usual: typeof wholeFetch; anchor: typeof anchorFetch } = { usual: wholeFetch, anchor: anchorFetch },
 ): Promise<string | null> {
   const request = { headers, timeoutMs, maximumBytes: MAXIMUM_ANSWER_BYTES };
-  const ways = [() => by.usual(url, request)];
-  if (isOwnServer(url)) {
-    ways.push(() => by.anchor(mirrorUrl(url), request));
+  const ways: [string, () => Promise<Response>][] = [];
+  const rest = pathAtOurs(url);
+  const door = rest === null ? null : (mirrors?.last() ?? null);
+  if (rest !== null && door !== null) {
+    const link = `${door.base}${rest}`;
+    ways.push([link, () => by.usual(link, request)]);
+    ways.push(...door.addresses.slice(0, 1).map((ip): [string, () => Promise<Response>] => [link, () => by.anchor(link, request, anchorOf(link, ip))]));
   }
-  for (const way of ways) {
+  ways.push([url, () => by.usual(url, request)]);
+  if (isOwnServer(url)) {
+    ways.push([mirrorUrl(url), () => by.anchor(mirrorUrl(url), request)]);
+  }
+  for (const [link, way] of ways) {
     try {
       const response = await way();
+      if (response.ok) {
+        mirrors?.worked(link);
+      }
       if (response.status < 500) {
         return await response.text();
       }
@@ -126,18 +138,10 @@ export async function resilientGet(
   return null;
 }
 
-/** One poll for a single key (uuid or the typed code). */
-export async function pollOnce(
-  key: string,
-  identity: DeviceIdentity,
-  timeoutMs = 30_000,
-): Promise<PollOutcome> {
-  const body = await resilientGet(
-    `${POLL_ENDPOINT}?uuid=${encodeURIComponent(key)}`,
-    deviceHeaders(identity),
-    timeoutMs,
-  );
-  return pollOutcome(body);
+/** The name of whoever has opened the bot with our code. It stands under «data», and at the top as the server sent it before. */
+export function greetedName(payload: Record<string, unknown>): string {
+  const person = typeof payload.data === "object" && payload.data !== null ? (payload.data as Record<string, unknown>) : payload;
+  return [person.first_name, person.last_name].filter((part): part is string => typeof part === "string" && part.length > 0).join(" ");
 }
 
 /** What the server's answer to a poll says; null: none came. */
