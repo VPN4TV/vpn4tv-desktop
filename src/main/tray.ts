@@ -9,6 +9,7 @@ import { startedService } from "./daemon";
 import { preferredLocale } from "./locale";
 import { onPreferenceChanged } from "./preferences";
 import { onProfilesChanged, profilesState, selectProfile } from "./profiles";
+import { quitByUser } from "./quit";
 import { resourcePath } from "./resources";
 import { fastest, serverGroup, startByUser, stopByUser, switchServer } from "./serviceActions";
 import { daemonState } from "./state";
@@ -257,7 +258,7 @@ function buildTrayTemplate(): MenuItemConstructorOptions[] {
   });
   template.push({ type: "separator" });
   template.push({ label: translate("Open"), click: () => openWindow() });
-  template.push({ label: translate("Quit"), click: () => app.quit() });
+  template.push({ label: translate("Quit"), click: () => quitByUser() });
   return template;
 }
 

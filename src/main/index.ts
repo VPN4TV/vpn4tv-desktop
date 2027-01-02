@@ -43,6 +43,7 @@ import {
   startSelectedProfile,
   upgradeSavedKeys,
 } from "./profiles";
+import { quitByUser, watchQuit } from "./quit";
 import { chooseServer, startByUser, stopByUser } from "./serviceActions";
 import { isKeyFile, nameOfLink } from "./vpn4tv/keyFile";
 import { type GivenOrder, clickedLink, isQuiet, ordersIn } from "./vpn4tv/orders";
@@ -229,9 +230,11 @@ function maybeQuitAfterWindowClosed() {
     mainWindow === null &&
     !terminalWindows?.size &&
     !profileEditorWindows?.size &&
-    !trayInBackground()
+    !trayInBackground() &&
+    // VPN4TV: on the Mac a closed window leaves the program in the Dock.
+    process.platform !== "darwin"
   ) {
-    app.quit();
+    quitByUser();
   }
 }
 
@@ -527,6 +530,7 @@ if (!singleInstanceLock) {
     archiveNativeCrashDumps();
     terminalWindows = registerTerminalWindows(maybeQuitAfterWindowClosed);
     profileEditorWindows = registerProfileEditorWindows(maybeQuitAfterWindowClosed);
+    watchQuit();
     registerApplication(showWindow);
     ipcMain.on(APP_TITLE_BAR_OVERLAY, (event, colors: TitleBarOverlayColors) => {
       if (process.platform === "darwin") {

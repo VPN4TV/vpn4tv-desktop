@@ -1,7 +1,8 @@
-import { BrowserWindow, app, ipcMain } from "electron";
+import { BrowserWindow, ipcMain } from "electron";
 
 import { APP_CALL } from "../shared/ipc";
 import type { ProfilesResult } from "../shared/ipc";
+import { quitByUser } from "./quit";
 
 export function registerApplication(showMainWindow: () => void) {
   ipcMain.handle(
@@ -23,7 +24,7 @@ export function registerApplication(showMainWindow: () => void) {
             BrowserWindow.fromWebContents(event.sender)?.close();
             return { ok: true, value: undefined };
           case "quit":
-            app.quit();
+            quitByUser();
             return { ok: true, value: undefined };
           default:
             return { ok: false, error: `unknown app method: ${method}` };

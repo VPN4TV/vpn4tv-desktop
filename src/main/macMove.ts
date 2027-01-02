@@ -23,6 +23,7 @@ import { Preference, setPreference } from "./database";
 import { preferredLocale } from "./locale";
 import { setOpenAtLogin } from "./loginItem";
 import { profilesState } from "./profiles";
+import { handOver } from "./quit";
 import { runElevatedServiceCommand } from "./repair";
 import {
   asksAgain,
@@ -284,6 +285,7 @@ async function offerRemoval(window: BrowserWindow | null): Promise<void> {
   }
   const bundle = resolve(app.getPath("exe"), "../../..");
   await shell.trashItem(bundle).catch(() => shell.showItemInFolder(bundle));
+  handOver();
   app.quit();
 }
 

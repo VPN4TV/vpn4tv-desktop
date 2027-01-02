@@ -21,6 +21,7 @@ import type {
 import { applicationCacheDirectory } from "./appCache";
 import { parseBooleanPreference, Preference } from "./database";
 import { desktopService } from "./daemon";
+import { handOver } from "./quit";
 
 // VPN4TV: our own feed. Upstream polled SagerNet's GitHub releases and offered
 // their SFW-*.exe as an update to this app — a foreign installer the daemon
@@ -503,6 +504,7 @@ function installMac(): Promise<UpdateInstallResult> {
       runtime.installing = true;
       broadcastState();
       resolve("started");
+      handOver();
       setImmediate(() => autoUpdater.quitAndInstall());
     };
     autoUpdater.on("error", onError);
