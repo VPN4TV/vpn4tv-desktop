@@ -151,7 +151,7 @@ export function pollOutcome(body: string | null): PollOutcome {
   } catch {
     return { kind: "empty" };
   }
-  if (typeof payload !== "object" || payload === null) {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
     return { kind: "empty" };
   }
   const record = payload as Record<string, unknown>;
