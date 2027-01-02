@@ -46,3 +46,12 @@ if [ -d /run/systemd/system ]; then
 else
     echo "systemd is not running, skipping the sing-box service startup"
 fi
+
+# VPN4TV: a window of the version before goes on from its deleted files, calls the new service incompatible and
+# offers to «upgrade» it, without end. It is closed here, whoever it belongs to; the VPN itself goes on.
+for process in /proc/[0-9]*; do
+    if [ "$(readlink "$process/exe" 2>/dev/null)" = '/opt/${sanitizedProductName}/${executable} (deleted)' ] &&
+        ! tr '\0' '\n' < "$process/cmdline" 2>/dev/null | grep -q '^--type='; then
+        kill "${process#/proc/}" 2>/dev/null || true
+    fi
+done
