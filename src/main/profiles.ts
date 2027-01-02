@@ -1,5 +1,5 @@
 import { ConnectError } from "@connectrpc/connect";
-import { BrowserWindow, app, dialog, ipcMain } from "electron";
+import { BrowserWindow, app, clipboard, dialog, ipcMain } from "electron";
 import { copyFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
@@ -20,7 +20,12 @@ import {
 } from "./vpn4tv/dns";
 import { timePastTunnel } from "./vpn4tv/deviceTime";
 import { FakeAddresses } from "./vpn4tv/fakeAddresses";
+import { NoProxiesError } from "./vpn4tv/generator";
 import { applyIPv6Support } from "./vpn4tv/ipv6";
+import { type KeptKey, readKeys, writeKeys } from "./vpn4tv/keyBackup";
+import { KEY_FILE_EXTENSIONS, keyFileName, nameOfLink, readKeyFile } from "./vpn4tv/keyFile";
+import { type KnownNetwork, networksNow } from "./vpn4tv/knownNetworks";
+import { useLocalProxy } from "./vpn4tv/localProxy";
 import {
   type OutlineKeyOutcome,
   type OutlineKeyVerdict,
@@ -42,7 +47,7 @@ import {
 } from "./vpn4tv/russiaDirectRuntime";
 import { type GenerationAnswer, GenerationWatch, parseGeneration } from "./vpn4tv/generation";
 import { wholeFetch } from "./vpn4tv/httpAnswer";
-import { anchorFetch, anchorOf } from "./vpn4tv/infra";
+import { anchorFetch, anchorOf, isOwnServer } from "./vpn4tv/infra";
 import { KeyServerUnreachable, downloadKey } from "./vpn4tv/keyDownload";
 import { decodeProfileTitle, parseUpdateInterval, resilientGet } from "./vpn4tv/onboarding";
 import {
@@ -56,12 +61,16 @@ import { type PlannedKey, RefreshPlan } from "./vpn4tv/refreshPlan";
 import { refreshStep, serversRecord } from "./vpn4tv/serversOrder";
 import { StartCancelled, StartWait } from "./vpn4tv/startWait";
 import {
+  EmptySubscriptionError,
   allThroughVpnEnabled,
   autoConnectEnabled,
   convertCheckedSubscription,
   hwid,
   forgetSubscriptionInfo,
+  keysMadeByPreference,
+  killSwitchEnabled,
   knownGeneration,
+  proxyModeEnabled,
   rememberGeneration,
   rememberRuDirect,
   rememberSubscriptionInfo,
@@ -94,6 +103,9 @@ import {
   setPreference,
   settingsDatabase,
 } from "./database";
+import { connectAsked } from "./networkRule";
+import { closeNotice, currentNotice, noteServersLeftOut, openNoticeSettings } from "./notices";
+import { logLines } from "./session";
 import { oomStartOptions } from "./settings";
 import { applicationService } from "./worker";
 import { keepMirrors, mirrors, pastTunnelPreference, wayPastTunnel } from "./keyServer";
@@ -252,6 +264,17 @@ function errorMessage(error: unknown): string {
     return error.rawMessage;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+/** VPN4TV: an error in the words of the window. */
+export function errorInWords(error: unknown): string {
+  if (error instanceof EmptySubscriptionError || error instanceof NoProxiesError) {
+    return translateDesktop(
+      desktopLanguageFromLocale(preferredLocale()),
+      "There is no server in this key that the program knows.",
+    );
+  }
+  return errorMessage(error);
 }
 
 async function readLimitedResponse(
@@ -812,6 +835,11 @@ async function startServiceNow(
     if (fakeDnsAutoDisabled) {
       transformed = stripFakeDns(transformed);
     }
+    // VPN4TV: a local proxy in the place of the tunnel, for those who want it so.
+    const proxyMode = proxyModeEnabled();
+    if (proxyMode) {
+      transformed = useLocalProxy(transformed);
+    }
     // VPN4TV: the computer sets its clock past the tunnel (deviceTime.ts), and
     // the bridges' SOCKS5 inbounds want a password (bridgeAuth.ts).
     const base = applyBridgeAuth(applyIPv6Support(timePastTunnel(transformed)));
@@ -823,12 +851,12 @@ async function startServiceNow(
     if (request.checkFirst === true) {
       await checkConfig(prepared.content);
     }
-    const options = await oomStartOptions();
+    const options = { ...(await oomStartOptions()), killSwitch: killSwitchEnabled() && !proxyMode };
     // VPN4TV: and a way past the tunnel for the app's own requests to the key
     // servers (pastTunnel.ts), in what the daemon is handed and nowhere else.
     // A start that fails on it is tried again without it.
     const service = desktopService;
-    const way = await newPastTunnelWay().catch(() => null);
+    const way = proxyMode ? null : await newPastTunnelWay().catch(() => null);
     let wayApplied = false;
     pastTunnelPreference.set(null);
     // VPN4TV: one server the core cannot set up used to end the whole start
@@ -925,9 +953,11 @@ async function startServiceNow(
     for (const [tag, reason] of refused) {
       writeServiceLogLine({ warn: true, message: `server left out, the core refused it: ${tag}: ${reason}` });
     }
+    noteServersLeftOut([...refused.keys()]);
     russiaDirect.recordApplied(russiaDirectLabel(wanted.offReason), ran);
     russiaDirect.onRunning(ran);
-    if (russiaDirect.claimDnsCheck(ran)) {
+    // The checks ask the way any program does: there is a tunnel for that, or there is nothing to check.
+    if (!proxyMode && russiaDirect.claimDnsCheck(ran)) {
       void runDnsRuSelfCheck();
     }
     if (!fakeDnsAutoDisabled && hasFakeDns(ran.content)) {
@@ -1363,6 +1393,7 @@ export async function selectProfile(id: string): Promise<void> {
  * generated one. Local profiles keep whatever the user provided.
  */
 export async function regenerateRemoteProfiles(): Promise<void> {
+  await makePastedKeysAnew();
   for (const profile of profilesState().profiles) {
     if (profile.type !== "remote" || profile.remoteUrl === undefined) {
       continue;
@@ -1375,6 +1406,93 @@ export async function regenerateRemoteProfiles(): Promise<void> {
       // A refresh failure must not lose the profile the user already has.
     }
   }
+}
+
+/** What a pasted key was, beside the configuration made of it. */
+function pastedTextPath(id: string): string {
+  return `${contentPath(id)}.text`;
+}
+
+/**
+ * VPN4TV: the pasted keys made anew from what was pasted, after a setting the
+ * generator depends on has changed or another version of the app has come: a
+ * key with a link refreshes itself, one without stayed for ever as the version
+ * that took it had made it. Those from before the text was kept stay as they are.
+ */
+async function makePastedKeysAnew(): Promise<void> {
+  for (const profile of listProfiles()) {
+    if (profile.type !== "local") {
+      continue;
+    }
+    try {
+      const text = await readIfExists(pastedTextPath(profile.id));
+      if (text === null) {
+        continue;
+      }
+      const made = await convertCheckedKeys(text, profile.id);
+      if (made !== (await readIfExists(contentPath(profile.id)))) {
+        await atomicWriteFile(contentPath(profile.id), made);
+        await reloadIfSelectedAndRunning(profile.id);
+      }
+    } catch (error) {
+      // The key stays as it was.
+      console.warn(`vpn4tv: a pasted key was not made anew: ${errorMessage(error)}`);
+    }
+  }
+}
+
+/** Once after each change of the app's version. */
+export async function upgradeSavedKeys(): Promise<void> {
+  if (keysMadeByPreference.get() === __APP_VERSION__) {
+    return;
+  }
+  // The core checks each of them, and it is there a moment after the app.
+  for (let waited = 0; daemonState.connection.phase !== "connected" && waited < 60; waited++) {
+    await sleep(1_000);
+  }
+  await makePastedKeysAnew();
+  keysMadeByPreference.set(__APP_VERSION__);
+}
+
+/** VPN4TV: a key by its text, a link, a file of ours with several of them; how many came. */
+async function takeKeys(keys: readonly KeptKey[]): Promise<number> {
+  const here = new Set<string>();
+  for (const profile of listProfiles()) {
+    const known = profile.remoteUrl ?? (await readIfExists(pastedTextPath(profile.id)));
+    if (known !== null) {
+      here.add(known);
+    }
+  }
+  let chosen = selectedProfileId();
+  let added = 0;
+  let failure: unknown = null;
+  for (const { name, key } of keys) {
+    if (here.has(key)) {
+      continue;
+    }
+    here.add(key);
+    try {
+      const id = await importPastedContent(name === "" ? "VPN4TV" : name, key);
+      // A computer without keys takes the first of the file: the others only stand beside it.
+      chosen ??= id;
+      added++;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (added === 0 && failure !== null) {
+    throw failure as Error;
+  }
+  if (chosen !== null && added > 0) {
+    await selectProfile(chosen);
+  }
+  return added;
+}
+
+/** VPN4TV: a file opened with the app or named to it. */
+export async function importKeyFile(path: string): Promise<void> {
+  const { name, text } = await readKeyFile(path);
+  await importPastedContent(name, text);
 }
 
 export async function startSelectedProfile(byUser = false): Promise<void> {
@@ -1450,6 +1568,55 @@ const handlers: Record<
     return subscriptionInfo(id);
   },
 
+  async vpn4tvNotice(): Promise<unknown> {
+    return currentNotice();
+  },
+
+  async vpn4tvCloseNotice(id: string): Promise<void> {
+    closeNotice(id);
+  },
+
+  async vpn4tvNoticeSettings(kind: "clock" | "other-vpn"): Promise<void> {
+    await openNoticeSettings(kind);
+  },
+
+  async vpn4tvNetworks(): Promise<KnownNetwork[]> {
+    return await networksNow();
+  },
+
+  async vpn4tvSaveKeys(): Promise<boolean> {
+    const result = await dialog.showSaveDialog({
+      defaultPath: `VPN4TV keys ${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePath) {
+      return false;
+    }
+    const keys: KeptKey[] = [];
+    for (const profile of listProfiles()) {
+      // One from before the text was kept goes as the configuration made of it.
+      const key =
+        profile.remoteUrl ??
+        (await readIfExists(pastedTextPath(profile.id))) ??
+        (await readFile(contentPath(profile.id), "utf-8"));
+      keys.push({ name: profile.name, key });
+    }
+    await writeFile(result.filePath, writeKeys(keys), { mode: 0o600 });
+    return true;
+  },
+
+  async vpn4tvTakeKeys(): Promise<number | null> {
+    const result = await dialog.showOpenDialog({
+      filters: [{ name: "VPN4TV", extensions: ["json", ...KEY_FILE_EXTENSIONS] }],
+      properties: ["openFile"],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    const { name, text } = await readKeyFile(result.filePaths[0]);
+    return await takeKeys(readKeys(text) ?? [{ name, key: text }]);
+  },
+
   // VPN4TV: what is running right now, so split tunnelling can be set up by
   // ticking applications instead of typing executable names.
   async vpn4tvRunningApplications(): Promise<string[]> {
@@ -1461,16 +1628,37 @@ const handlers: Record<
     return pickApplication();
   },
 
-  // VPN4TV: «Send to support» on the Logs screen (as on Android and the Apple apps).
-  async vpn4tvSendSupportReport(logLines: unknown): Promise<SupportReportResult> {
-    return sendSupportReport(logLines);
+  // VPN4TV: «Send to support» on the Logs screen (as on Android and the Apple apps), or at an error: without lines.
+  async vpn4tvSendSupportReport(shown: unknown): Promise<SupportReportResult> {
+    return sendSupportReport(shown ?? (await logLines()));
   },
 
   // VPN4TV: the manual paste box the mobile clients have. A bare link becomes a
   // remote profile so it keeps updating itself; anything else (proxy URIs,
   // base64, a plain config) is converted once into a local profile.
   async vpn4tvImportManual(name: string, text: string): Promise<string> {
-    return importPastedContent(name, text);
+    return importPastedContent(name === "" ? nameOfLink(text.trim()) : name, text);
+  },
+
+  // VPN4TV: the key in the clipboard; false when there is no text in it.
+  async vpn4tvPasteKey(): Promise<boolean> {
+    const text = clipboard.readText().trim();
+    if (text === "") {
+      return false;
+    }
+    await importPastedContent(nameOfLink(text), text);
+    return true;
+  },
+
+  // VPN4TV: a file dropped on the window or pasted into it.
+  async vpn4tvImportFile(fileName: string, text: string): Promise<void> {
+    await importPastedContent(keyFileName(fileName, text), text);
+  },
+
+  /** VPN4TV: the key our server gives out that is here already, the chosen one first: paying renews it, no second one is needed. */
+  async vpn4tvOwnKey(): Promise<string | null> {
+    const own = listProfiles().filter(({ remoteUrl }) => remoteUrl !== undefined && isOwnServer(remoteUrl));
+    return (own.find(({ id }) => id === selectedProfileId()) ?? own[0])?.id ?? null;
   },
 
   async create(init: ProfileCreate): Promise<ProfileMetadata> {
@@ -1585,6 +1773,7 @@ const handlers: Record<
         }
       }
       await unlink(serversRecordPath(id)).catch(() => {});
+      await unlink(pastedTextPath(id)).catch(() => {});
       notifyChanged();
       reconfigureAutoUpdate();
     });
@@ -1637,6 +1826,7 @@ const handlers: Record<
   },
 
   async startService(): Promise<void> {
+    connectAsked();
     await startSelectedProfile(true);
   },
 
@@ -1715,21 +1905,47 @@ export async function importPastedContent(name: string, text: string): Promise<s
   // vpn4tv:// wraps whatever the user would otherwise paste — unwrap before
   // deciding whether this is a subscription to keep updating or a one-off.
   // A key page (VPN Generator's) stays an address too, or turns into its servers.
+  // A file with several keys of ours (keyBackup.ts), dropped or pasted whole.
+  const kept = readKeys(text);
+  if (kept !== null) {
+    await takeKeys(kept);
+    return selectedProfileId() ?? "";
+  }
   const trimmed = unfoldKeyPage((decodeVpn4tvLink(text) ?? text).trim()).join("\n");
-  const profile = await createProfile(
-    isKeyAddress(trimmed)
-      ? { name, type: "remote", remoteUrl: trimmed, autoUpdate: true }
-      : { name, type: "local", content: await convertCheckedKeys(trimmed) },
-  );
-  return profile.id;
+  if (isKeyAddress(trimmed)) {
+    return (await createProfile({ name, type: "remote", remoteUrl: trimmed, autoUpdate: true })).id;
+  }
+  const id = crypto.randomUUID();
+  const leftOut = new Map<string, string>();
+  const content = await convertCheckedKeys(trimmed, undefined, (tag, reason) => leftOut.set(tag, reason));
+  await checkConfig(content);
+  // Before the profile is there: a running tunnel goes over to it at once.
+  if (leftOut.size > 0) {
+    leftOutOfKey.set(id, leftOut);
+  }
+  // As it was pasted: a later version of the app makes the key anew from it.
+  await atomicWriteFile(pastedTextPath(id), trimmed).catch(() => {});
+  const profile: ProfileMetadata = {
+    id,
+    name: uniqueName(name),
+    type: "local",
+    autoUpdate: false,
+    autoUpdateIntervalMinutes: DEFAULT_UPDATE_INTERVAL_MINUTES,
+  };
+  return (await insertProfile(profile, content)).id;
 }
 
 /**
  * VPN4TV: keys as text into a config the core takes, without the server it
  * refuses, if there is one (vpn4tv/outboundSkip.ts).
  */
-export async function convertCheckedKeys(text: string): Promise<string> {
-  return await convertCheckedSubscription(text, undefined, checkConfig, errorMessage);
+export async function convertCheckedKeys(
+  text: string,
+  profileId?: string,
+  onSkip?: (tag: string, reason: string) => void,
+): Promise<string> {
+  const stored = profileId === undefined ? undefined : ((await readIfExists(contentPath(profileId))) ?? undefined);
+  return await convertCheckedSubscription(text, stored, checkConfig, errorMessage, onSkip);
 }
 
 export async function createProfile(init: ProfileCreate): Promise<ProfileMetadata> {
@@ -1779,13 +1995,7 @@ export function registerProfiles() {
         const value = await handler(...(callArguments as never[]));
         return { ok: true, value };
       } catch (error) {
-        if (error instanceof ConnectError) {
-          return { ok: false, error: error.rawMessage };
-        }
-        return {
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
+        return { ok: false, error: errorInWords(error) };
       }
     },
   );

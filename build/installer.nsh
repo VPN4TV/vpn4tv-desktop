@@ -1745,6 +1745,17 @@ FunctionEnd
   WriteRegStr SHELL_CONTEXT "Software\\Classes\\${SCHEME}\\shell\\open\\command" "" '"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" "%1"'
 !macroend
 
+!macro registerFreeUrlScheme SCHEME
+  Push $R5
+  ReadRegStr $R5 HKCR "${SCHEME}\shell\open\command" ""
+  ClearErrors
+  ${if} $R5 == ""
+  ${orif} $R5 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+    !insertmacro registerUrlScheme "${SCHEME}"
+  ${endif}
+  Pop $R5
+!macroend
+
 ; VPN4TV: only while the link still opens this program; another one may have taken it since.
 !macro unregisterUrlScheme SCHEME
   ReadRegStr $R2 SHELL_CONTEXT "Software\Classes\${SCHEME}\shell\open\command" ""
@@ -1765,6 +1776,20 @@ FunctionEnd
   !insertmacro registerUrlScheme "hysteria2"
   !insertmacro registerUrlScheme "hy2"
   !insertmacro registerUrlScheme "tuic"
+  ; These have programs of their own (WireGuard, Amnezia, AdGuard, Outline): only where nobody has taken them.
+  !insertmacro registerFreeUrlScheme "wg"
+  !insertmacro registerFreeUrlScheme "vpn"
+  !insertmacro registerFreeUrlScheme "awg"
+  !insertmacro registerFreeUrlScheme "tt"
+  !insertmacro registerFreeUrlScheme "ssconf"
+  !insertmacro registerFreeUrlScheme "naive+https"
+  !insertmacro registerFreeUrlScheme "naive+quic"
+  ; Files keys are given out in stand in the list «Open with»; the program that has them by default keeps them.
+  WriteRegStr SHELL_CONTEXT "Software\Classes\VPN4TV.Key" "" "VPN4TV"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\VPN4TV.Key\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\VPN4TV.Key\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.conf\OpenWithProgids" "VPN4TV.Key" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.vpn\OpenWithProgids" "VPN4TV.Key" ""
 !macroend
 
 !macro unregisterVpn4tvUrlSchemes
@@ -1780,6 +1805,16 @@ FunctionEnd
   !insertmacro unregisterUrlScheme "hysteria2"
   !insertmacro unregisterUrlScheme "hy2"
   !insertmacro unregisterUrlScheme "tuic"
+  !insertmacro unregisterUrlScheme "wg"
+  !insertmacro unregisterUrlScheme "vpn"
+  !insertmacro unregisterUrlScheme "awg"
+  !insertmacro unregisterUrlScheme "tt"
+  !insertmacro unregisterUrlScheme "ssconf"
+  !insertmacro unregisterUrlScheme "naive+https"
+  !insertmacro unregisterUrlScheme "naive+quic"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.conf\OpenWithProgids" "VPN4TV.Key"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.vpn\OpenWithProgids" "VPN4TV.Key"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\VPN4TV.Key"
   Pop $R4
   Pop $R3
   Pop $R2
@@ -1814,6 +1849,12 @@ FunctionEnd
   !insertmacro unregisterUserUrlScheme "hy2"
   !insertmacro unregisterUserUrlScheme "tuic"
   !insertmacro unregisterUserUrlScheme "wg"
+  !insertmacro unregisterUserUrlScheme "vpn"
+  !insertmacro unregisterUserUrlScheme "awg"
+  !insertmacro unregisterUserUrlScheme "tt"
+  !insertmacro unregisterUserUrlScheme "ssconf"
+  !insertmacro unregisterUserUrlScheme "naive+https"
+  !insertmacro unregisterUserUrlScheme "naive+quic"
   Pop $R4
   Pop $R3
   Pop $R2

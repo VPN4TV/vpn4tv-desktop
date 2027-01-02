@@ -1,4 +1,4 @@
-export const DESKTOP_LANGUAGES = ["en", "zh-Hans", "zh-Hant", "fa", "ru", "pt-BR", "pt-PT", "uk", "ar"] as const;
+export const DESKTOP_LANGUAGES = ["en", "zh-Hans", "zh-Hant", "fa", "ru", "pt-BR", "pt-PT", "uk", "ar", "es"] as const;
 
 export type DesktopLanguage = (typeof DESKTOP_LANGUAGES)[number];
 
@@ -14,6 +14,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Iniciar",
     "uk": "Запустити",
     "ar": "تشغيل",
+    "es": "Iniciar",
   },
   "Stop": {
     "zh-Hans": "停止",
@@ -24,6 +25,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Parar",
     "uk": "Зупинити",
     "ar": "إيقاف",
+    "es": "Detener",
   },
   "Service": {
     "zh-Hans": "服务",
@@ -34,6 +36,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Serviço",
     "uk": "Служба",
     "ar": "الخدمة",
+    "es": "Servicio",
   },
   "System HTTP Proxy": {
     "zh-Hans": "系统 HTTP 代理",
@@ -44,6 +47,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Proxy HTTP do sistema",
     "uk": "Системний HTTP-проксі",
     "ar": "بروكسي HTTP للنظام",
+    "es": "Proxy HTTP del sistema",
   },
   "Enabled": {
     "zh-Hans": "已启用",
@@ -54,6 +58,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Ativado",
     "uk": "Увімкнено",
     "ar": "مفعّل",
+    "es": "Activado",
   },
   "This Computer": {
     "zh-Hans": "本机",
@@ -64,6 +69,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Este computador",
     "uk": "Цей комп’ютер",
     "ar": "هذا الحاسوب",
+    "es": "Este equipo",
   },
   "Profiles": {
     "zh-Hans": "配置",
@@ -74,6 +80,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Perfis",
     "uk": "Профілі",
     "ar": "الملفات التعريفية",
+    "es": "Claves",
   },
   "Profile": {
     "zh-Hans": "配置",
@@ -84,6 +91,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Perfil",
     "uk": "Профіль",
     "ar": "الملف التعريفي",
+    "es": "Clave",
   },
   "New Profile": {
     "zh-Hans": "新建配置",
@@ -94,6 +102,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Novo perfil",
     "uk": "Новий профіль",
     "ar": "ملف تعريفي جديد",
+    "es": "Nueva clave",
   },
   "Name": {
     "zh-Hans": "名称",
@@ -104,6 +113,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Nome",
     "uk": "Назва",
     "ar": "الاسم",
+    "es": "Nombre",
   },
   "Type": {
     "zh-Hans": "类型",
@@ -114,6 +124,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Tipo",
     "uk": "Тип",
     "ar": "النوع",
+    "es": "Tipo",
   },
   "Local": {
     "zh-Hans": "本地",
@@ -124,6 +135,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Local",
     "uk": "Локальний",
     "ar": "محلي",
+    "es": "Local",
   },
   "Remote": {
     "zh-Hans": "远程",
@@ -134,6 +146,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Remoto",
     "uk": "Віддалений",
     "ar": "بعيد",
+    "es": "Remoto",
   },
   "URL": {
     "zh-Hans": "URL",
@@ -144,6 +157,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "URL",
     "uk": "URL",
     "ar": "الرابط",
+    "es": "URL",
   },
   "Auto Update": {
     "zh-Hans": "自动更新",
@@ -154,6 +168,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Atualização automática",
     "uk": "Автооновлення",
     "ar": "تحديث تلقائي",
+    "es": "Actualización automática",
   },
   "Auto Update Interval": {
     "zh-Hans": "自动更新间隔",
@@ -164,6 +179,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Intervalo da atualização automática",
     "uk": "Інтервал автооновлення",
     "ar": "الفاصل بين التحديثات التلقائية",
+    "es": "Intervalo de actualización",
   },
   "Last Updated": {
     "zh-Hans": "最后更新",
@@ -174,6 +190,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Última atualização",
     "uk": "Останнє оновлення",
     "ar": "آخر تحديث",
+    "es": "Última actualización",
   },
   "Edit": {
     "zh-Hans": "编辑",
@@ -184,6 +201,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Editar",
     "uk": "Редагувати",
     "ar": "تعديل",
+    "es": "Editar",
   },
   "Rename": {
     "zh-Hans": "重命名",
@@ -194,6 +212,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Renomear",
     "uk": "Перейменувати",
     "ar": "إعادة التسمية",
+    "es": "Cambiar nombre",
   },
   "Delete": {
     "zh-Hans": "删除",
@@ -204,6 +223,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Eliminar",
     "uk": "Видалити",
     "ar": "حذف",
+    "es": "Eliminar",
   },
   "Copy": {
     "zh-Hans": "复制",
@@ -214,6 +234,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Copiar",
     "uk": "Копіювати",
     "ar": "نسخ",
+    "es": "Copiar",
   },
   "Paste": {
     "zh-Hans": "粘贴",
@@ -224,6 +245,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Colar",
     "uk": "Вставити",
     "ar": "لصق",
+    "es": "Pegar",
   },
   "Share": {
     "zh-Hans": "分享",
@@ -234,6 +256,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Partilhar",
     "uk": "Поділитися",
     "ar": "مشاركة",
+    "es": "Compartir",
   },
   "Import": {
     "zh-Hans": "导入",
@@ -244,6 +267,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Importar",
     "uk": "Імпорт",
     "ar": "استيراد",
+    "es": "Importar",
   },
   "Export": {
     "zh-Hans": "导出",
@@ -254,6 +278,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Exportar",
     "uk": "Експорт",
     "ar": "تصدير",
+    "es": "Exportar",
   },
   "Check": {
     "zh-Hans": "检查",
@@ -264,6 +289,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Verificar",
     "uk": "Перевірити",
     "ar": "تحقّق",
+    "es": "Probar",
   },
   "Format": {
     "zh-Hans": "格式化",
@@ -274,6 +300,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Formatar",
     "uk": "Форматувати",
     "ar": "تنسيق",
+    "es": "Dar formato",
   },
   "Save": {
     "zh-Hans": "保存",
@@ -284,6 +311,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Guardar",
     "uk": "Зберегти",
     "ar": "حفظ",
+    "es": "Guardar",
   },
   "Update": {
     "zh-Hans": "更新",
@@ -294,6 +322,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Atualizar",
     "uk": "Оновити",
     "ar": "تحديث",
+    "es": "Actualizar",
   },
   "Create": {
     "zh-Hans": "创建",
@@ -304,6 +333,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Criar",
     "uk": "Створити",
     "ar": "إنشاء",
+    "es": "Crear",
   },
   "Cancel": {
     "zh-Hans": "取消",
@@ -314,6 +344,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Cancelar",
     "uk": "Скасувати",
     "ar": "إلغاء",
+    "es": "Cancelar",
   },
   "Move Up": {
     "zh-Hans": "上移",
@@ -324,6 +355,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Mover para cima",
     "uk": "Перемістити вгору",
     "ar": "تحريك للأعلى",
+    "es": "Subir",
   },
   "Move Down": {
     "zh-Hans": "下移",
@@ -334,6 +366,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Mover para baixo",
     "uk": "Перемістити вниз",
     "ar": "تحريك للأسفل",
+    "es": "Bajar",
   },
   "Done": {
     "zh-Hans": "完成",
@@ -344,6 +377,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Concluído",
     "uk": "Готово",
     "ar": "تم",
+    "es": "Listo",
   },
   "No profiles": {
     "zh-Hans": "没有配置",
@@ -354,6 +388,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Sem perfis",
     "uk": "Немає профілів",
     "ar": "لا توجد ملفات تعريفية",
+    "es": "No hay claves",
   },
   "No profile selected": {
     "zh-Hans": "未选择配置",
@@ -364,6 +399,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Nenhum perfil selecionado",
     "uk": "Профіль не вибрано",
     "ar": "لم يُحدَّد ملف تعريفي",
+    "es": "No hay ninguna clave elegida",
   },
   "Open": {
     "zh-Hans": "打开",
@@ -374,6 +410,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Abrir",
     "uk": "Відкрити",
     "ar": "فتح",
+    "es": "Abrir",
   },
   "Quit": {
     "zh-Hans": "退出",
@@ -384,6 +421,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Sair",
     "uk": "Вийти",
     "ar": "إنهاء",
+    "es": "Salir",
   },
   "Group": {
     "zh-Hans": "分组",
@@ -394,6 +432,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Grupo",
     "uk": "Група",
     "ar": "المجموعة",
+    "es": "Grupo",
   },
   "Close All Connections": {
     "zh-Hans": "关闭所有连接",
@@ -404,6 +443,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Fechar todas as ligações",
     "uk": "Закрити всі з’єднання",
     "ar": "إغلاق كل الاتصالات",
+    "es": "Cerrar todas las conexiones",
   },
   "URLTest All": {
     "zh-Hans": "全部测速",
@@ -414,6 +454,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "URLTest de todos",
     "uk": "URLTest для всіх",
     "ar": "URLTest للكل",
+    "es": "Probar todas las URL",
   },
   "URLTest": {
     "zh-Hans": "测速",
@@ -424,6 +465,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "URLTest",
     "uk": "URLTest",
     "ar": "URLTest",
+    "es": "Prueba de URL",
   },
   "Start At Login": {
     "zh-Hans": "开机启动",
@@ -434,6 +476,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Abrir ao iniciar sessão",
     "uk": "Запускати під час входу",
     "ar": "التشغيل عند تسجيل الدخول",
+    "es": "Abrir al iniciar sesión",
   },
   "Real-time Speed": {
     "zh-Hans": "实时速率",
@@ -444,6 +487,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Velocidade em tempo real",
     "uk": "Швидкість у реальному часі",
     "ar": "السرعة اللحظية",
+    "es": "Velocidad en tiempo real",
   },
   "Disabled": {
     "zh-Hans": "已禁用",
@@ -454,6 +498,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Desativado",
     "uk": "Вимкнено",
     "ar": "معطّل",
+    "es": "Desactivado",
   },
   "Unified": {
     "zh-Hans": "统一",
@@ -464,6 +509,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Unificado",
     "uk": "Єдиний",
     "ar": "موحّد",
+    "es": "Unificado",
   },
   "Import Remote Profile": {
     "zh-Hans": "导入远程配置",
@@ -474,6 +520,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Importar perfil remoto",
     "uk": "Імпортувати віддалений профіль",
     "ar": "استيراد ملف تعريفي بعيد",
+    "es": "Importar una clave remota",
   },
   "Service Setup": {
     "zh-Hans": "服务安装",
@@ -484,6 +531,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Configuração do serviço",
     "uk": "Налаштування служби",
     "ar": "إعداد الخدمة",
+    "es": "Configuración del servicio",
   },
   "Connecting...": {
     "zh-Hans": "连接中…",
@@ -494,6 +542,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "A ligar...",
     "uk": "Підключення...",
     "ar": "جارٍ الاتصال...",
+    "es": "Conectando…",
   },
   "Retry": {
     "zh-Hans": "重试",
@@ -504,6 +553,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Tentar de novo",
     "uk": "Повторити",
     "ar": "إعادة المحاولة",
+    "es": "Reintentar",
   },
   "The sing-box service is not installed": {
     "zh-Hans": "sing-box 服务未安装",
@@ -514,6 +564,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "O serviço sing-box não está instalado",
     "uk": "Службу sing-box не встановлено",
     "ar": "خدمة sing-box غير مثبّتة",
+    "es": "El servicio de sing-box no está instalado",
   },
   "The sing-box service is not running": {
     "zh-Hans": "sing-box 服务未运行",
@@ -524,6 +575,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "O serviço sing-box não está em execução",
     "uk": "Служба sing-box не працює",
     "ar": "خدمة sing-box لا تعمل",
+    "es": "El servicio de sing-box no está en marcha",
   },
   "Incompatible service version": {
     "zh-Hans": "服务版本不兼容",
@@ -534,6 +586,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Versão do serviço incompatível",
     "uk": "Несумісна версія служби",
     "ar": "إصدار الخدمة غير متوافق",
+    "es": "Versión del servicio incompatible",
   },
   "Install": {
     "zh-Hans": "安装",
@@ -544,6 +597,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Instalar",
     "uk": "Встановити",
     "ar": "تثبيت",
+    "es": "Instalar",
   },
   "Upgrade": {
     "zh-Hans": "升级",
@@ -554,6 +608,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Atualizar",
     "uk": "Оновити",
     "ar": "ترقية",
+    "es": "Actualizar",
   },
   "Couldn't download the key. Check the internet connection and try again.": {
     "zh-Hans": "无法下载密钥。请检查网络连接后重试。",
@@ -564,6 +619,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não foi possível transferir a chave. Verifique a ligação à internet e tente de novo.",
     "uk": "Не вдалося завантажити ключ. Перевірте інтернет і спробуйте ще раз.",
     "ar": "تعذّر تنزيل المفتاح. تحقّق من اتصال الإنترنت وحاول مجددًا.",
+    "es": "No se pudo descargar la clave. Comprueba la conexión a internet y vuelve a intentarlo.",
   },
   "Couldn't get the Outline key: the site that gives it out can't be reached from your network or answered with an error. Ask the key's provider for a regular key that starts with ss://.": {
     "zh-Hans": "无法获取 Outline 密钥：提供该密钥的网站在您的网络中无法访问，或返回了错误。请向密钥提供方索取以 ss:// 开头的普通密钥。",
@@ -574,6 +630,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não foi possível obter a chave Outline: o site que a fornece não pode ser acedido a partir desta rede ou respondeu com erro. Peça ao fornecedor da chave uma chave comum, que começa com ss://.",
     "uk": "Не вдалося отримати ключ Outline: сайт, який його видає, недоступний із вашої мережі або відповів помилкою. Попросіть у постачальника ключа звичайний ключ, що починається з ss://.",
     "ar": "تعذّر الحصول على مفتاح Outline: الموقع الذي يصدره لا يمكن الوصول إليه من شبكتك أو أنه ردّ بخطأ. اطلب من مزوّد المفتاح مفتاحًا عاديًا يبدأ بـ ss://.",
+    "es": "No se pudo obtener la clave Outline: el sitio que la entrega no es accesible desde tu red o respondió con un error. Pide al proveedor de la clave una clave normal que empiece por ss://.",
   },
   "Couldn't get the Outline key of the chosen server: the site that gives it out can't be reached from your network or answered with an error. Connect again: the app will choose the server itself (auto) and try to get the key through it.": {
     "zh-Hans": "无法获取所选服务器的 Outline 密钥：提供该密钥的网站在您的网络中无法访问，或返回了错误。请再次连接，应用会自行选择服务器（auto），并尝试通过它获取密钥。",
@@ -584,6 +641,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não foi possível obter a chave Outline do servidor escolhido: o site que a fornece não pode ser acedido a partir desta rede ou respondeu com erro. Ligue de novo: a app escolherá o servidor sozinha (auto) e tentará obter a chave através dele.",
     "uk": "Не вдалося отримати ключ Outline вибраного сервера: сайт, який його видає, недоступний із вашої мережі або відповів помилкою. Підключіться ще раз: застосунок сам вибере сервер (авто) і спробує отримати ключ через нього.",
     "ar": "تعذّر الحصول على مفتاح Outline للخادم المختار: الموقع الذي يصدره لا يمكن الوصول إليه من شبكتك أو أنه ردّ بخطأ. اتصل مجددًا: سيختار التطبيق الخادم بنفسه (تلقائي) ويحاول الحصول على المفتاح عبره.",
+    "es": "No se pudo obtener la clave Outline del servidor elegido: el sitio que la entrega no es accesible desde tu red o respondió con un error. Conéctate de nuevo: la app elegirá el servidor por sí misma (auto) e intentará obtener la clave a través de él.",
   },
   // The move to the new program for the Mac (main/macMove.ts).
   "Move to the New VPN4TV": {
@@ -595,6 +653,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Mudar para o novo VPN4TV",
     "uk": "Перейти на нову VPN4TV",
     "ar": "الانتقال إلى VPN4TV الجديد",
+    "es": "Pasar al nuevo VPN4TV",
   },
   "A new VPN4TV for the Mac is out": {
     "zh-Hans": "新版 VPN4TV for Mac 已发布",
@@ -605,6 +664,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Saiu um novo VPN4TV para Mac",
     "uk": "Вийшла нова VPN4TV для Mac",
     "ar": "صدر VPN4TV جديد لأجهزة Mac",
+    "es": "Ya está disponible un nuevo VPN4TV para Mac",
   },
   "It is lighter and made for the Mac. This program will install it and hand your keys over; the VPN turns off for that time. You can stay here as well.": {
     "zh-Hans": "它更轻巧，专为 Mac 打造。本程序会安装它并把您的密钥转过去，期间 VPN 会关闭。您也可以继续使用本程序。",
@@ -615,6 +675,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "É mais leve e feito para o Mac. Este programa vai instalá-lo e passar as suas chaves; a VPN fica desligada entretanto. Também pode continuar neste.",
     "uk": "Вона легша й зроблена спеціально для Mac. Ця програма встановить її та передасть ваші ключі, VPN на цей час вимкнеться. Можна й залишитися на цій.",
     "ar": "إنه أخف ومصمم خصيصًا لأجهزة Mac. سيثبّته هذا البرنامج وينقل مفاتيحك إليه، ويتوقف VPN خلال ذلك. يمكنك أيضًا البقاء هنا.",
+    "es": "Es más ligero y está hecho para Mac. Este programa lo instalará y le pasará tus claves; mientras tanto, la VPN se desconecta. También puedes quedarte aquí.",
   },
   "Move": {
     "zh-Hans": "迁移",
@@ -625,6 +686,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Mudar",
     "uk": "Перейти",
     "ar": "انتقال",
+    "es": "Pasar",
   },
   "Not Now": {
     "zh-Hans": "暂不",
@@ -635,6 +697,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Agora não",
     "uk": "Не зараз",
     "ar": "ليس الآن",
+    "es": "Ahora no",
   },
   "Don't offer again": {
     "zh-Hans": "不再提示",
@@ -645,6 +708,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não voltar a propor",
     "uk": "Більше не пропонувати",
     "ar": "عدم العرض مجددًا",
+    "es": "No volver a ofrecerlo",
   },
   "Downloading the new VPN4TV…": {
     "zh-Hans": "正在下载新版 VPN4TV…",
@@ -655,6 +719,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "A transferir o novo VPN4TV…",
     "uk": "Завантажуємо нову VPN4TV…",
     "ar": "جارٍ تنزيل VPN4TV الجديد…",
+    "es": "Descargando el nuevo VPN4TV…",
   },
   "Installing…": {
     "zh-Hans": "正在安装…",
@@ -665,6 +730,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "A instalar…",
     "uk": "Встановлюємо…",
     "ar": "جارٍ التثبيت…",
+    "es": "Instalando…",
   },
   "Handing the keys over…": {
     "zh-Hans": "正在转移密钥…",
@@ -675,6 +741,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "A passar as chaves…",
     "uk": "Передаємо ключі…",
     "ar": "جارٍ نقل المفاتيح…",
+    "es": "Pasando las claves…",
   },
   "The VPN turned off": {
     "zh-Hans": "VPN 已断开",
@@ -685,6 +752,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "A VPN foi desligada",
     "uk": "VPN вимкнувся",
     "ar": "توقّف VPN",
+    "es": "La VPN se desactivó",
   },
   "The internet goes without it now.": {
     "zh-Hans": "现在上网不经过 VPN。",
@@ -695,6 +763,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Agora a Internet está sem ela.",
     "uk": "Зараз інтернет іде без нього.",
     "ar": "الإنترنت يعمل الآن من دونه.",
+    "es": "Ahora internet va sin ella.",
   },
   "The new VPN4TV is in Applications": {
     "zh-Hans": "新版 VPN4TV 已在“应用程序”中",
@@ -705,6 +774,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "O novo VPN4TV está em Aplicações",
     "uk": "Нова VPN4TV вже в «Програмах»",
     "ar": "VPN4TV الجديد موجود في «التطبيقات»",
+    "es": "El nuevo VPN4TV está en Aplicaciones",
   },
   "Go through its first steps and connect. Once it works, this program can be removed: macOS asks for the password of the Mac.": {
     "zh-Hans": "请完成它的初始步骤并连接。确认可用后，即可移除本程序：macOS 会要求输入 Mac 的密码。",
@@ -715,6 +785,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Siga os primeiros passos dele e ligue. Quando funcionar, este programa pode ser removido: o macOS pede a palavra-passe do Mac.",
     "uk": "Пройдіть у ній перші кроки й підключіться. Коли все запрацює, цю програму можна видалити: macOS запитає пароль Mac.",
     "ar": "أكمل خطواته الأولى واتصل. وعندما يعمل يمكن إزالة هذا البرنامج: يطلب macOS كلمة مرور جهاز Mac.",
+    "es": "Sigue sus primeros pasos y conéctate. Cuando funcione, puedes quitar este programa: macOS pedirá la contraseña del Mac.",
   },
   "Keys pasted as text do not go over, add them there again:": {
     "zh-Hans": "以文本粘贴的密钥不会转移，请在新程序中重新添加：",
@@ -725,6 +796,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "As chaves coladas como texto não passam, adicione-as lá de novo:",
     "uk": "Ключі, вставлені текстом, не переносяться, додайте їх там заново:",
     "ar": "المفاتيح الملصقة كنص لا تنتقل، أضفها هناك من جديد:",
+    "es": "Las claves pegadas como texto no se pasan; añádelas allí de nuevo:",
   },
   "Remove This Program": {
     "zh-Hans": "移除本程序",
@@ -735,6 +807,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Remover este programa",
     "uk": "Видалити цю програму",
     "ar": "إزالة هذا البرنامج",
+    "es": "Quitar este programa",
   },
   "Keep Both": {
     "zh-Hans": "两个都保留",
@@ -745,6 +818,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Manter os dois",
     "uk": "Залишити обидві",
     "ar": "الإبقاء على كليهما",
+    "es": "Conservar los dos",
   },
   "Don't ask again": {
     "zh-Hans": "不再询问",
@@ -755,6 +829,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não voltar a perguntar",
     "uk": "Більше не питати",
     "ar": "عدم السؤال مجددًا",
+    "es": "No volver a preguntar",
   },
   "Couldn't install the new VPN4TV": {
     "zh-Hans": "无法安装新版 VPN4TV",
@@ -765,6 +840,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Não foi possível instalar o novo VPN4TV",
     "uk": "Не вдалося встановити нову VPN4TV",
     "ar": "تعذّر تثبيت VPN4TV الجديد",
+    "es": "No se pudo instalar el nuevo VPN4TV",
   },
   "Open the Website": {
     "zh-Hans": "打开网站",
@@ -775,6 +851,7 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Abrir o site",
     "uk": "Відкрити сайт",
     "ar": "فتح الموقع",
+    "es": "Abrir el sitio web",
   },
   "Close": {
     "zh-Hans": "关闭",
@@ -785,6 +862,172 @@ export const DESKTOP_TRANSLATIONS = {
     "pt-PT": "Fechar",
     "uk": "Закрити",
     "ar": "إغلاق",
+    "es": "Cerrar",
+  },
+  "Add Key": {
+    "zh-Hans": "添加订阅",
+    "zh-Hant": "新增訂閱",
+    "fa": "افزودن اشتراک",
+    "ru": "Добавить ключ",
+    "pt-BR": "Adicionar chave",
+    "pt-PT": "Adicionar chave",
+    "uk": "Додати ключ",
+    "ar": "إضافة مفتاح",
+    "es": "Agregar clave",
+  },
+  "Auto — {server}": {
+    "zh-Hans": "自动 — {server}",
+    "zh-Hant": "自動 — {server}",
+    "fa": "خودکار — {server}",
+    "ru": "Авто — {server}",
+    "pt-BR": "Automático — {server}",
+    "pt-PT": "Automático — {server}",
+    "uk": "Авто — {server}",
+    "ar": "تلقائي — {server}",
+    "es": "Auto — {server}",
+  },
+  "Connect": {
+    "zh-Hans": "连接",
+    "zh-Hant": "連接",
+    "fa": "اتصال",
+    "ru": "Подключиться",
+    "pt-BR": "Conectar",
+    "pt-PT": "Ligar",
+    "uk": "Підключити",
+    "ar": "اتصال",
+    "es": "Conectar",
+  },
+  "Connect or disconnect": {
+    "zh-Hans": "连接或断开",
+    "zh-Hant": "連線或中斷",
+    "fa": "اتصال یا قطع اتصال",
+    "ru": "Подключить или отключить",
+    "pt-BR": "Conectar ou desconectar",
+    "pt-PT": "Ligar ou desligar",
+    "uk": "Підключити або відключити",
+    "ar": "اتصال أو قطع الاتصال",
+    "es": "Conectar o desconectar",
+  },
+  "Connected": {
+    "zh-Hans": "已连接",
+    "zh-Hant": "已連線",
+    "fa": "متصل",
+    "ru": "Подключено",
+    "pt-BR": "Conectado",
+    "pt-PT": "Ligado",
+    "uk": "Підключено",
+    "ar": "متصل",
+    "es": "Conectado",
+  },
+  "Connecting": {
+    "zh-Hans": "连接中",
+    "zh-Hant": "連線中",
+    "fa": "در حال اتصال",
+    "ru": "Подключение",
+    "pt-BR": "Conectando",
+    "pt-PT": "A ligar",
+    "uk": "Підключення",
+    "ar": "جارٍ الاتصال",
+    "es": "Conectando",
+  },
+  "Country": {
+    "zh-Hans": "国家/地区",
+    "zh-Hant": "國家/地區",
+    "fa": "کشور",
+    "ru": "Страна",
+    "pt-BR": "País",
+    "pt-PT": "País",
+    "uk": "Країна",
+    "ar": "الدولة",
+    "es": "País",
+  },
+  "Disconnect": {
+    "zh-Hans": "断开连接",
+    "zh-Hant": "斷開連接",
+    "fa": "قطع اتصال",
+    "ru": "Отключить",
+    "pt-BR": "Desconectar",
+    "pt-PT": "Desligar",
+    "uk": "Відключити",
+    "ar": "قطع الاتصال",
+    "es": "Desconectar",
+  },
+  "Disconnected": {
+    "zh-Hans": "已断开",
+    "zh-Hant": "已斷線",
+    "fa": "قطع شد",
+    "ru": "Отключено",
+    "pt-BR": "Desconectado",
+    "pt-PT": "Desligado",
+    "uk": "Відключено",
+    "ar": "غير متصل",
+    "es": "Desconectado",
+  },
+  "Disconnecting": {
+    "zh-Hans": "断开中",
+    "zh-Hant": "斷線中",
+    "fa": "در حال قطع",
+    "ru": "Отключение",
+    "pt-BR": "Desconectando",
+    "pt-PT": "A desligar",
+    "uk": "Відключення",
+    "ar": "جارٍ قطع الاتصال",
+    "es": "Desconectando",
+  },
+  "Others": {
+    "zh-Hans": "其他",
+    "zh-Hant": "其他",
+    "fa": "سایر",
+    "ru": "Другие",
+    "pt-BR": "Outros",
+    "pt-PT": "Outros",
+    "uk": "Інші",
+    "ar": "أخرى",
+    "es": "Otros",
+  },
+  "Paste key": {
+    "zh-Hans": "粘贴密钥",
+    "zh-Hant": "貼上金鑰",
+    "fa": "چسباندن کلید",
+    "ru": "Вставить ключ",
+    "pt-BR": "Colar chave",
+    "pt-PT": "Colar chave",
+    "uk": "Вставити ключ",
+    "ar": "لصق المفتاح",
+    "es": "Pegar clave",
+  },
+  "The fastest": {
+    "zh-Hans": "最快",
+    "zh-Hant": "最快",
+    "fa": "سریع‌ترین",
+    "ru": "Самый быстрый",
+    "pt-BR": "O mais rápido",
+    "pt-PT": "O mais rápido",
+    "uk": "Найшвидший",
+    "ar": "الأسرع",
+    "es": "El más rápido",
+  },
+  "{size}/s": {
+    "zh-Hans": "{size}/s",
+    "zh-Hant": "{size}/s",
+    "fa": "{size}/ثانیه",
+    "ru": "{size}/с",
+    "pt-BR": "{size}/s",
+    "pt-PT": "{size}/s",
+    "uk": "{size}/с",
+    "ar": "{size}/ث",
+    "es": "{size}/s",
+  },
+  "There is no server in this key that the program knows.": {
+    "zh-Hans": "此订阅中没有程序能识别的服务器。",
+    "zh-Hant": "此訂閱中沒有程式能識別的伺服器。",
+    "fa": "در این اشتراک هیچ سروری که برنامه بشناسد وجود ندارد.",
+    "ru": "В этом ключе нет ни одного сервера, который понимает программа.",
+    "pt-BR": "Não há nesta chave nenhum servidor que o programa reconheça.",
+    "pt-PT": "Não há nesta chave nenhum servidor que o programa reconheça.",
+    "uk": "У цьому ключі немає жодного сервера, який розуміє програма.",
+    "ar": "لا يوجد في هذا المفتاح أي خادم يعرفه البرنامج.",
+    "es": "En esta clave no hay ningún servidor que el programa conozca.",
   },
 } satisfies Record<string, DesktopMessage>;
 
@@ -820,6 +1063,9 @@ export function desktopLanguageFromLocale(locale: string): DesktopLanguage {
   }
   if (lower.startsWith("ar")) {
     return "ar";
+  }
+  if (lower.startsWith("es")) {
+    return "es";
   }
   return "en";
 }

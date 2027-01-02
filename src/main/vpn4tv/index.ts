@@ -16,6 +16,7 @@ import {
   type DeviceIdentity,
   type SubscriptionUserInfo,
 } from "./onboarding";
+import type { KnownNetwork } from "./knownNetworks";
 import { generateSkippingRefused } from "./outboundSkip";
 import { parseSubscription } from "./parser";
 import { parseNameList } from "./russiaDirect";
@@ -144,6 +145,52 @@ const autoConnectPreference = new Preference<boolean>(
 export function autoConnectEnabled(): boolean {
   return autoConnectPreference.get();
 }
+
+const proxyModePreference = new Preference<boolean>("vpn4tv-proxy-mode", false, (value) => value === true);
+
+/** A door for the programs that are told of it, instead of a tunnel for all of them (localProxy.ts). */
+export function proxyModeEnabled(): boolean {
+  return proxyModePreference.get();
+}
+
+const killSwitchPreference = new Preference<boolean>("vpn4tv-kill-switch", false, (value) => value === true);
+
+/**
+ * A VPN that has dropped leaves the computer without the internet, not with the
+ * one past it: the service holds the block (boxdd/kill_switch.go). Not on macOS,
+ * where it has none.
+ */
+export function killSwitchEnabled(): boolean {
+  return process.platform !== "darwin" && killSwitchPreference.get();
+}
+
+export function parseNetworks(value: unknown): KnownNetwork[] {
+  if (!Array.isArray(value)) {
+    throw new Error("invalid list of networks");
+  }
+  return (value as unknown[]).map((entry) => {
+    const { id, name } = (entry ?? {}) as Partial<KnownNetwork>;
+    if (typeof id !== "string" || typeof name !== "string") {
+      throw new Error("invalid list of networks");
+    }
+    return { id, name };
+  });
+}
+
+/** The networks in which the VPN turns itself off (quietNetworks.ts). */
+export const quietNetworksPreference = new Preference<KnownNetwork[]>("vpn4tv-quiet-networks", [], parseNetworks);
+
+/** The rule about them has turned it off and owes it back. */
+export const pausedByNetworkPreference = new Preference<boolean>(
+  "vpn4tv-paused-by-network",
+  false,
+  (value) => value === true,
+);
+
+/** The version the saved keys were last made by: another one may make them better. */
+export const keysMadeByPreference = new Preference<string>("vpn4tv-keys-made-by", "", (value) =>
+  typeof value === "string" ? value : "",
+);
 
 const PER_APP_OFF: PerAppProxy = { mode: "off", apps: [] };
 

@@ -28,6 +28,8 @@ import {
   PROFILES_CALL,
   VPN4TV_ONBOARDING_CALL,
   VPN4TV_ONBOARDING_EVENT,
+  VPN4TV_NOTICE,
+  VPN4TV_OPEN,
   PROFILES_CHANGED,
   REPORTS_CALL,
   SERVERS_CALL,
@@ -50,7 +52,9 @@ import type {
   ProfilesResult,
   StreamEvent,
   UpdatesState,
+  VPN4TVNotice,
   VPN4TVOnboardingEvent,
+  VPN4TVOpenRequest,
 } from "../shared/ipc";
 
 async function callResult<T>(channel: string, method: string, ...callArguments: unknown[]): Promise<T> {
@@ -183,7 +187,26 @@ const bridge: DesktopBridge = {
     vpn4tvSubscriptionInfo: (id) => callProfiles("vpn4tvSubscriptionInfo", id),
     vpn4tvDeviceId: () => callProfiles("vpn4tvDeviceId"),
     vpn4tvImportManual: (name, content) => callProfiles("vpn4tvImportManual", name, content),
+    vpn4tvPasteKey: () => callProfiles("vpn4tvPasteKey"),
+    vpn4tvImportFile: (fileName, text) => callProfiles("vpn4tvImportFile", fileName, text),
+    vpn4tvOwnKey: () => callProfiles("vpn4tvOwnKey"),
     vpn4tvRunningApplications: () => callProfiles("vpn4tvRunningApplications"),
+    vpn4tvNotice: () => callProfiles("vpn4tvNotice"),
+    vpn4tvCloseNotice: (id) => callProfiles("vpn4tvCloseNotice", id),
+    vpn4tvNoticeSettings: (kind) => callProfiles("vpn4tvNoticeSettings", kind),
+    onVpn4tvNotice: (listener) => {
+      const handler = (_event: unknown, notice: unknown) => listener(notice as VPN4TVNotice | null);
+      ipcRenderer.on(VPN4TV_NOTICE, handler);
+      return () => ipcRenderer.off(VPN4TV_NOTICE, handler);
+    },
+    onVpn4tvOpen: (listener) => {
+      const handler = (_event: unknown, request: unknown) => listener(request as VPN4TVOpenRequest);
+      ipcRenderer.on(VPN4TV_OPEN, handler);
+      return () => ipcRenderer.off(VPN4TV_OPEN, handler);
+    },
+    vpn4tvNetworks: () => callProfiles("vpn4tvNetworks"),
+    vpn4tvSaveKeys: () => callProfiles("vpn4tvSaveKeys"),
+    vpn4tvTakeKeys: () => callProfiles("vpn4tvTakeKeys"),
     vpn4tvPickApplication: () => callProfiles("vpn4tvPickApplication"),
     vpn4tvSendSupportReport: (logLines) => callProfiles("vpn4tvSendSupportReport", logLines),
     create: (init) => callProfiles("create", init),

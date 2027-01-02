@@ -15,8 +15,8 @@ const STATUS_NOTIFIER_ITEM_INTERFACE = "org.kde.StatusNotifierItem";
 type IconPixmap = [width: number, height: number, pixels: Buffer];
 type ToolTip = [iconName: string, iconPixmap: IconPixmap[], title: string, description: string];
 
-function iconPixmaps(): IconPixmap[] {
-  const image = nativeImage.createFromPath(resourcePath("tray.png"));
+function iconPixmaps(file: string): IconPixmap[] {
+  const image = nativeImage.createFromPath(resourcePath(file));
   return image.getScaleFactors().map((scaleFactor) => {
     const size = image.getSize(scaleFactor);
     const bitmap = image.toBitmap({ scaleFactor });
@@ -46,13 +46,13 @@ class StatusNotifierItem extends dbus.interface.Interface {
   readonly Status = "Active";
   readonly WindowId = 0;
   readonly IconName = "";
-  readonly IconPixmap = iconPixmaps();
+  IconPixmap: IconPixmap[] = [];
   readonly OverlayIconName = "";
   readonly OverlayIconPixmap: IconPixmap[] = [];
   readonly AttentionIconName = "";
   readonly AttentionIconPixmap: IconPixmap[] = [];
   readonly AttentionMovieName = "";
-  readonly ToolTip: ToolTip = ["", [], "VPN4TV", ""];
+  ToolTip: ToolTip = ["", [], "VPN4TV", ""];
   readonly IconThemePath = "";
   readonly Menu = "/NO_DBUSMENU";
   readonly ItemIsMenu = false;
@@ -137,10 +137,12 @@ export class X11Tray {
 
   private readonly bus = dbus.sessionBus();
   private readonly item: StatusNotifierItem;
+  private readonly icons = new Map<string, IconPixmap[]>();
   private destroyed = false;
 
-  constructor(activate: () => void) {
+  constructor(activate: () => void, icon: string, tip: string) {
     this.item = new StatusNotifierItem(activate);
+    this.show(icon, tip);
     this.bus.export(STATUS_NOTIFIER_ITEM_PATH, this.item);
     this.bus.on("error", (error: unknown) => {
       if (!this.destroyed) {
@@ -183,6 +185,22 @@ export class X11Tray {
     );
     if (reply === null) {
       throw new Error("StatusNotifierWatcher returned no registration response");
+    }
+  }
+
+  /** VPN4TV: the icon by its file, and the tip, whose first line is its title. */
+  show(icon: string, tip: string) {
+    const pixmaps = this.icons.get(icon) ?? iconPixmaps(icon);
+    this.icons.set(icon, pixmaps);
+    if (this.item.IconPixmap !== pixmaps) {
+      this.item.IconPixmap = pixmaps;
+      this.item.NewIcon();
+    }
+    const [title, ...lines] = tip.split("\n");
+    const description = lines.join("\n");
+    if (this.item.ToolTip[2] !== title || this.item.ToolTip[3] !== description) {
+      this.item.ToolTip = ["", [], title, description];
+      this.item.NewToolTip();
     }
   }
 

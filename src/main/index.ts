@@ -1,15 +1,17 @@
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, screen, session, shell } from "electron";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import {
   APP_TITLE_BAR_OVERLAY,
   DEEP_LINK_IMPORT,
   PROFILE_FILE_IMPORT,
   UPDATES_PRESENT,
+  VPN4TV_OPEN,
 } from "../shared/ipc";
-import type { DeepLinkImport, ProfileFileImport, TitleBarOverlayColors } from "../shared/ipc";
+import type { DeepLinkImport, ProfileFileImport, TitleBarOverlayColors, VPN4TVOpenRequest } from "../shared/ipc";
+import { ServiceStatus_Type } from "../shared/gen/daemon/started_service_pb";
 import { configureApplicationPaths } from "./applicationPaths";
 import {
   archiveNativeCrashDumps,
@@ -30,7 +32,20 @@ import { scheduleCrashReportUpload, uploadPendingCrashReports } from "./crashUpl
 import { watchSession } from "./session";
 import { registerSupportReportRetries } from "./vpn4tv/supportReport";
 import { recordProcessGone, watchProcessGone } from "./processGone";
-import { importPastedContent, registerProfiles, startSelectedProfile } from "./profiles";
+import { networkHoldsBack, watchNetworks } from "./networkRule";
+import { lookForNotice, watchNotices } from "./notices";
+import { registerIconActions } from "./iconActions";
+import {
+  errorInWords,
+  importKeyFile,
+  importPastedContent,
+  registerProfiles,
+  startSelectedProfile,
+  upgradeSavedKeys,
+} from "./profiles";
+import { chooseServer, startByUser, stopByUser } from "./serviceActions";
+import { isKeyFile, nameOfLink } from "./vpn4tv/keyFile";
+import { type GivenOrder, isQuiet, ordersIn } from "./vpn4tv/orders";
 import { registerOnboarding } from "./vpn4tv/onboardingService";
 import { autoConnectEnabled } from "./vpn4tv";
 import { registerSetup } from "./repair";
@@ -285,6 +300,12 @@ function showWindow(): BrowserWindow {
 // VPN4TV: clicking a server key on a site or in a chat should land in the app,
 // the way it does on Android. The parser already understands all of these.
 const PROXY_LINK_SCHEMES = [
+  "vpn",
+  "awg",
+  "tt",
+  "ssconf",
+  "naive+https",
+  "naive+quic",
   "vless",
   "vmess",
   "trojan",
@@ -298,25 +319,15 @@ const PROXY_LINK_SCHEMES = [
   "vpn4tv",
 ];
 
+/** These have programs of their own (WireGuard, Amnezia, AdGuard, Outline): only where nobody has taken them. */
+const SHARED_SCHEMES = new Set(["wg", "vpn", "awg", "tt", "ssconf", "naive+https", "naive+quic"]);
+
 function isProxyLink(link: string): boolean {
   const scheme = link.slice(0, link.indexOf(":")).toLowerCase();
   return PROXY_LINK_SCHEMES.includes(scheme);
 }
 
 /** The name after "#", which is what these links carry as a label. */
-function proxyLinkName(link: string): string {
-  const hash = link.indexOf("#");
-  if (hash === -1) {
-    return "VPN4TV";
-  }
-  try {
-    const name = decodeURIComponent(link.slice(hash + 1)).trim();
-    return name === "" ? "VPN4TV" : name;
-  } catch {
-    return "VPN4TV";
-  }
-}
-
 function parseImportLink(link: string): DeepLinkImport | null {
   let parsed: URL;
   try {
@@ -363,7 +374,7 @@ function handleDeepLink(link: string) {
     // Import straight away: the profile list is what the user came for, and
     // the home screen picks the new profile up through its change event.
     showWindow();
-    void importPastedContent(proxyLinkName(link), link).catch(() => {});
+    void importPastedContent(nameOfLink(link), link).catch(showImportError);
     return;
   }
   const request = parseImportLink(link);
@@ -371,6 +382,50 @@ function handleDeepLink(link: string) {
     return;
   }
   sendWhenLoaded(DEEP_LINK_IMPORT, request);
+}
+
+function showImportError(error: unknown) {
+  dialog.showErrorBox("VPN4TV", errorInWords(error));
+}
+
+/** VPN4TV: what the app is told from outside (vpn4tv/orders.ts). */
+async function obey(orders: GivenOrder[]): Promise<void> {
+  // The service answers a moment after the app has started.
+  for (let waited = 0; daemonState.connection.phase !== "connected" && waited < 200; waited++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  for (const { order, with: given } of orders) {
+    const on = daemonState.status === ServiceStatus_Type.STARTED || daemonState.status === ServiceStatus_Type.STARTING;
+    switch (order) {
+      case "--connect":
+      case "--disconnect":
+      case "--toggle":
+        if (order === "--toggle" || (order === "--connect") !== on) {
+          await (on ? stopByUser() : startByUser());
+        }
+        break;
+      case "--server":
+        if (given !== null) {
+          await chooseServer(given);
+        }
+        break;
+      case "--add":
+        if (given !== null) {
+          await importPastedContent(nameOfLink(given), given);
+        } else {
+          sendWhenLoaded(VPN4TV_OPEN, "add" satisfies VPN4TVOpenRequest);
+        }
+        break;
+      case "--paste":
+        sendWhenLoaded(VPN4TV_OPEN, "paste" satisfies VPN4TVOpenRequest);
+        break;
+    }
+  }
+}
+
+function handleKeyFile(path: string) {
+  showWindow();
+  void importKeyFile(path).catch(showImportError);
 }
 
 function handleProfileFile(path: string) {
@@ -395,16 +450,41 @@ function profileFileFromArguments(argv: string[]): string | undefined {
   return argv.find((argument) => argument.toLowerCase().endsWith(".bpf"));
 }
 
-const singleInstanceLock = app.requestSingleInstanceLock();
+function keyFileFromArguments(argv: string[]): string | undefined {
+  // The first one is the program itself.
+  return argv.slice(1).find(isKeyFile);
+}
+
+// VPN4TV: with the arguments as they were given: Chromium puts its own and the
+// switches first, and «--server nl» comes apart.
+const singleInstanceLock = app.requestSingleInstanceLock({ argv: process.argv });
 if (!singleInstanceLock) {
   app.quit();
 } else {
   app.setAsDefaultProtocolClient("sing-box");
   for (const scheme of PROXY_LINK_SCHEMES) {
-    app.setAsDefaultProtocolClient(scheme);
+    // On Linux the package names them, and the system sees to the choice itself.
+    const free = process.platform !== "linux" && app.getApplicationNameForProtocol(`${scheme}://`) === "";
+    if (!SHARED_SCHEMES.has(scheme) || free) {
+      app.setAsDefaultProtocolClient(scheme);
+    }
   }
 
-  app.on("second-instance", (_event, argv) => {
+  app.on("second-instance", (_event, sorted, workingDirectory, data) => {
+    const argv = (data as { argv?: string[] } | undefined)?.argv ?? sorted;
+    const orders = ordersIn(argv);
+    if (orders.length > 0) {
+      if (!orders.every(({ order }) => isQuiet(order))) {
+        showWindow();
+      }
+      void obey(orders).catch(showImportError);
+      return;
+    }
+    const keyFile = keyFileFromArguments(argv);
+    if (keyFile !== undefined) {
+      handleKeyFile(resolve(workingDirectory, keyFile));
+      return;
+    }
     const link = deepLinkFromArguments(argv);
     const profileFile = profileFileFromArguments(argv);
     if (!hasLoginItemArgument(argv) || link || profileFile) {
@@ -425,7 +505,11 @@ if (!singleInstanceLock) {
 
   app.on("open-file", (event, path) => {
     event.preventDefault();
-    handleProfileFile(path);
+    if (isKeyFile(path)) {
+      handleKeyFile(path);
+    } else {
+      handleProfileFile(path);
+    }
   });
 
   app.on("window-all-closed", () => {});
@@ -472,8 +556,15 @@ if (!singleInstanceLock) {
     registerUpdates();
     const link = deepLinkFromArguments(process.argv);
     const profileFile = profileFileFromArguments(process.argv);
+    const orders = ordersIn(process.argv);
+    const keyFile = orders.length > 0 ? undefined : keyFileFromArguments(process.argv);
     const startInTray =
-      wasOpenedAtLogin() && trayEnabled() && trayInBackground() && !link && !profileFile;
+      (wasOpenedAtLogin() || (orders.length > 0 && orders.every(({ order }) => isQuiet(order)))) &&
+      trayEnabled() &&
+      trayInBackground() &&
+      !link &&
+      !profileFile &&
+      !keyFile;
     migrateLoginItem();
     if (!startInTray) {
       createWindow();
@@ -481,10 +572,17 @@ if (!singleInstanceLock) {
     initializeTray(showWindow);
     watchSession(showWindow);
     updateTrayVisibility(trayEnabled());
+    watchNetworks(() => startSelectedProfile(), () => lookForNotice());
+    watchNotices();
+    registerIconActions();
+    void upgradeSavedKeys().catch(() => {});
     // VPN4TV: auto-connect on launch when the user asked for it. Best effort —
-    // a failure here must not stop the app from opening.
+    // a failure here must not stop the app from opening. Not in a network the
+    // person wants no VPN in: it connects when the computer has left it.
     if (autoConnectEnabled()) {
-      void startSelectedProfile().catch(() => {});
+      void networkHoldsBack()
+        .then((held) => (held ? undefined : startSelectedProfile()))
+        .catch(() => {});
     }
     if (testScriptPath) {
       const workArea = screen.getPrimaryDisplay().workArea;
@@ -497,7 +595,13 @@ if (!singleInstanceLock) {
       attachTestInstrumentation(prepareTrayMenuWindow(anchor));
       void showTrayMenu(anchor);
     }
-    if (link) {
+    if (orders.length > 0) {
+      void obey(orders).catch(showImportError);
+    }
+    if (keyFile !== undefined) {
+      handleKeyFile(keyFile);
+    }
+    if (link && orders.length === 0) {
       handleDeepLink(link);
     }
     if (profileFile) {

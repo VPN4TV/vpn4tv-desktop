@@ -4,6 +4,7 @@
 
 import { homedir, uptime } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { app, Notification } from "electron";
 
@@ -21,8 +22,8 @@ import { scrub } from "./vpn4tv/supportReportText";
 const LOOK_MILLISECONDS = 5 * 60 * 1000;
 const LOG_WAIT_MILLISECONDS = 5_000;
 
-/** The warnings and errors of the core's log as it stands: the first part of the stream is all that is kept. */
-async function problems(): Promise<string[]> {
+/** The core's log as it stands: the first part of the stream is all that is kept. */
+async function logNow(): Promise<{ level: LogLevel; message: string }[]> {
   if (startedService === null || daemonState.status === null) {
     return [];
   }
@@ -30,7 +31,7 @@ async function problems(): Promise<string[]> {
   const limit = setTimeout(() => end.abort(), LOG_WAIT_MILLISECONDS);
   try {
     for await (const log of startedService.subscribeLog({}, { signal: end.signal })) {
-      return log.messages.filter((message) => message.level <= LogLevel.WARN).map((message) => message.message);
+      return log.messages;
     }
   } catch {
     // None then.
@@ -39,6 +40,16 @@ async function problems(): Promise<string[]> {
     end.abort();
   }
   return [];
+}
+
+/** The warnings and errors of it. */
+async function problems(): Promise<string[]> {
+  return (await logNow()).filter(({ level }) => level <= LogLevel.WARN).map(({ message }) => message);
+}
+
+/** VPN4TV: for a report sent from an error, where no log is on the screen. */
+export async function logLines(): Promise<string[]> {
+  return (await logNow()).map(({ message }) => stripVTControlCharacters(message));
 }
 
 let record: RunRecord | null = null;

@@ -39,11 +39,18 @@ electronLanguages:
   - pt_PT
   - uk
   - ar
+  - es
+  - es-419
+  - es_419
 extraResources:
   - from: resources/trayTemplate.png
     to: trayTemplate.png
   - from: resources/trayTemplate@2x.png
     to: trayTemplate@2x.png
+  - from: resources/trayOffTemplate.png
+    to: trayOffTemplate.png
+  - from: resources/trayOffTemplate@2x.png
+    to: trayOffTemplate@2x.png
   - from: dashboard/public/licenses/NotoColorEmoji-OFL.txt
     to: licenses/NotoColorEmoji-OFL.txt
   # VPN4TV: a silent installation shows no licence page, so the notice and the
@@ -83,6 +90,26 @@ mac:
         - hysteria2
         - hy2
         - tuic
+    # VPN4TV: these have programs of their own (WireGuard, Amnezia, AdGuard,
+    # Outline): the system asks the person, or keeps the one it has.
+    - name: VPN4TV key of another kind
+      schemes:
+        - wg
+        - vpn
+        - awg
+        - tt
+        - ssconf
+        - naive+https
+        - naive+quic
+  # VPN4TV: files keys are given out in stand in «Open With»; the program that
+  # has them keeps them.
+  fileAssociations:
+    - ext:
+        - conf
+        - vpn
+      name: VPN key
+      role: Viewer
+      rank: Alternate
   # Notarisation requires the hardened runtime; the entitlements cover Electron's JIT.
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
@@ -115,6 +142,8 @@ win:
   extraResources:
     - from: resources/tray.ico
       to: tray.ico
+    - from: resources/tray-off.ico
+      to: tray-off.ico
     - from: bin/windows/${arch}/sing-box-daemon.exe
       to: daemon/sing-box-daemon.exe
     - from: bin/windows/${arch}
@@ -164,11 +193,31 @@ linux:
         - hy2
         - tuic
         - vpn4tv
+    # VPN4TV: these have programs of their own (WireGuard, Amnezia, AdGuard,
+    # Outline): the system asks the person, or keeps the one it has.
+    - name: VPN4TV key of another kind
+      schemes:
+        - wg
+        - vpn
+        - awg
+        - tt
+        - ssconf
+        - naive+https
+        - naive+quic
+  # VPN4TV: not .conf: on Linux that is any program's settings.
+  fileAssociations:
+    - ext: vpn
+      name: VPN key
+      mimeType: application/x-vpn4tv-key
   extraResources:
     - from: resources/tray.png
       to: tray.png
     - from: resources/tray@2x.png
       to: tray@2x.png
+    - from: resources/tray-off.png
+      to: tray-off.png
+    - from: resources/tray-off@2x.png
+      to: tray-off@2x.png
     - from: bin/linux/sing-box-daemon
       to: daemon/sing-box-daemon
     - from: bin/linux/trusttunnel_client
@@ -181,6 +230,45 @@ linux:
   desktop:
     entry:
       StartupWMClass: vpn4tv
+      Actions: toggle;add;paste;
+    # VPN4TV: what the icon offers without the window (src/main/vpn4tv/orders.ts).
+    desktopActions:
+      toggle:
+        Name: Connect or disconnect
+        "Name[ru]": Подключить или отключить
+        "Name[uk]": Підключити або відключити
+        "Name[es]": Conectar o desconectar
+        "Name[fa]": اتصال یا قطع اتصال
+        "Name[ar]": اتصال أو قطع الاتصال
+        "Name[pt_BR]": Conectar ou desconectar
+        "Name[pt_PT]": Ligar ou desligar
+        "Name[zh_CN]": 连接或断开
+        "Name[zh_TW]": 連線或中斷
+        Exec: /opt/VPN4TV/vpn4tv --toggle
+      add:
+        Name: Add Key
+        "Name[ru]": Добавить ключ
+        "Name[uk]": Додати ключ
+        "Name[es]": Agregar clave
+        "Name[fa]": افزودن اشتراک
+        "Name[ar]": إضافة مفتاح
+        "Name[pt_BR]": Adicionar chave
+        "Name[pt_PT]": Adicionar chave
+        "Name[zh_CN]": 添加订阅
+        "Name[zh_TW]": 新增訂閱
+        Exec: /opt/VPN4TV/vpn4tv --add
+      paste:
+        Name: Paste key
+        "Name[ru]": Вставить ключ
+        "Name[uk]": Вставити ключ
+        "Name[es]": Pegar clave
+        "Name[fa]": چسباندن کلید
+        "Name[ar]": لصق المفتاح
+        "Name[pt_BR]": Colar chave
+        "Name[pt_PT]": Colar chave
+        "Name[zh_CN]": 粘贴密钥
+        "Name[zh_TW]": 貼上金鑰
+        Exec: /opt/VPN4TV/vpn4tv --paste
   target:
     - deb
     - rpm

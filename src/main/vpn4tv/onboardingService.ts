@@ -44,7 +44,7 @@ export type OnboardingEvent =
   | { type: "error"; message: string }
   | { type: "proxy"; link: string | null }
   | { type: "offline" }
-  // Our server can be reached again.
+  // Our server has answered, for the first time or again: the key is waited for.
   | { type: "online" }
   // The poll gave up: the code on screen is dead and must be replaced.
   | { type: "expired" };
@@ -87,11 +87,12 @@ function cancel(): void {
 /** Asks until the key has come, the time is over or the window is closed. */
 async function listen(active: OnboardingSession, version: string, end: AbortController): Promise<void> {
   const poller = new PairingPoller(placesOfPoll(deviceHeaders(identity(version))));
-  let offline = false;
+  let told: "online" | "offline" | null = null;
   poller.onLink = (link) => {
-    if (link === "noConnection" || (link === "connected" && offline)) {
-      offline = link === "noConnection";
-      broadcast({ type: offline ? "offline" : "online" });
+    const now = link === "noConnection" ? "offline" : link === "connected" ? "online" : told;
+    if (now !== null && now !== told) {
+      told = now;
+      broadcast({ type: now });
     }
   };
   const failed = new Map<string, number>();

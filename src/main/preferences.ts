@@ -8,7 +8,9 @@ import {
 import type { ProfilesResult } from "../shared/ipc";
 import { DESKTOP_LANGUAGES } from "../shared/translations";
 import { regenerateRemoteProfiles, reloadSelectedIfRunning } from "./profiles";
-import { parsePerAppProxy } from "./vpn4tv";
+import { quietNetworksChanged } from "./networkRule";
+import { lookForNotice } from "./notices";
+import { parseNetworks, parsePerAppProxy } from "./vpn4tv";
 import {
   parseBooleanPreference,
   preferenceSnapshot,
@@ -120,6 +122,12 @@ const rendererPreferences: Record<string, PreferenceParser> = {
   "vpn4tv-send-crash-reports": parseBooleanPreference,
   // VPN4TV: split tunnelling by executable name.
   "vpn4tv-per-app": parsePerAppProxy,
+  // VPN4TV: a local proxy in the place of the tunnel; no internet past a VPN
+  // that has dropped; networks without the VPN; the order of the servers.
+  "vpn4tv-proxy-mode": parseBooleanPreference,
+  "vpn4tv-kill-switch": parseBooleanPreference,
+  "vpn4tv-quiet-networks": parseNetworks,
+  "vpn4tv-fastest-first": parseBooleanPreference,
   "tailscale-ssh": parseTailscaleSSH,
   "terminal-config": parseTerminalConfig,
   "desktop-active-server": (value) => {
@@ -148,10 +156,14 @@ function notifyPreferenceChanged(name: string, value?: unknown): void {
     // profiles are rebuilt.
     void regenerateRemoteProfiles().catch(() => {});
   }
-  if (name === "vpn4tv-all-through-vpn") {
+  if (name === "vpn4tv-all-through-vpn" || name === "vpn4tv-proxy-mode" || name === "vpn4tv-kill-switch") {
     // Added at every start, not generated: a reload of the running service
     // applies it at once, to local profiles too and without the network.
     void reloadSelectedIfRunning().catch(() => {});
+    lookForNotice();
+  }
+  if (name === "vpn4tv-quiet-networks") {
+    quietNetworksChanged();
   }
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.webContents.isDestroyed()) {
